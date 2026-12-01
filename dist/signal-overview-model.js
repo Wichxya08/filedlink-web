@@ -6,6 +6,18 @@ import {estimateLinkScore} from './link-score.js';
 import {orchardFeatures} from './orchard-model.js';
 
 export const coordinates = ({lon, lat}) => [lon, lat];
+
+export function pilotLinkComparison(pilot,terrain) {
+  if (!pilot || (terrain && terrain.status !== 'ready') || (['forest','hill'].includes(pilot.kind) && !terrain)) return null;
+  const links = layout => {
+    const plan = {...layout,terrain};
+    return plan.nodes.map(node => linkOutcome(plan,node));
+  };
+  const beforeLinks = links(pilot.original), afterLinks = links(pilot.revised);
+  return {before:pilot.original.gateway,after:pilot.revised.gateway,beforeLinks,afterLinks,
+    readyBefore:beforeLinks.filter(link=>link.ready).length,readyAfter:afterLinks.filter(link=>link.ready).length,
+    moveM:pilot.moved,raiseM:pilot.raised};
+}
 const feature = (type, coordinates, properties) => ({type:'Feature', geometry:{type, coordinates}, properties});
 
 export function formatLinkDistance(meters, locale = 'en') {

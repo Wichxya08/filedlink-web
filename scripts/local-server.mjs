@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import worker from '../worker/index.js';
 import { projectUrl, publishableKey } from '../dist/farm-config.js';
+import { createGeminiConnection } from './gemini-connection.mjs';
 
 const root = fileURLToPath(new URL('../dist/', import.meta.url));
 const files = resolve(root);
@@ -14,6 +15,9 @@ const mime = {
   '.png': 'image/png', '.webp': 'image/webp', '.pdf': 'application/pdf',
 };
 const localHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+const setupFiles = new Map([
+  ['/settings/gemini','gemini.html'],['/settings/gemini.js','gemini.js'],['/settings/gemini.css','gemini.css'],
+]);
 const assets = {
   async fetch(request) {
     let name;
@@ -26,6 +30,13 @@ const assets = {
       return new Response('export const localServices = true;\n', {
         headers: { ...localHeaders, 'Content-Type': mime['.js'] },
       });
+    }
+    if (setupFiles.has(name)) {
+      const asset = setupFiles.get(name);
+      return new Response(await readFile(new URL('./settings/' + asset,import.meta.url)),{headers:{
+        ...localHeaders,'Content-Type':mime[extname(asset)],
+        'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+      }});
     }
     const file = resolve(files, '.' + (name === '/' ? '/index.html' : name));
     if (!file.startsWith(files + sep)) return new Response('Not found', {status: 404});
@@ -40,8 +51,9 @@ const assets = {
   },
 };
 
-export function createLocalServer({geminiKey = ''} = {}) {
-  const environment = { ASSETS: assets, localWorkspace: true, GEMINI_API_KEY: geminiKey,
+export function createLocalServer({geminiKey = '',connection = createGeminiConnection(geminiKey)} = {}) {
+  const environment = { ASSETS: assets, localWorkspace: true, get GEMINI_API_KEY() { return connection.key; },
+    geminiStatus: () => connection.status(), connectGemini: key => connection.connect(key),
     SUPABASE_URL: projectUrl, SUPABASE_PUBLISHABLE_KEY: publishableKey };
   const server = createServer(async (incoming, outgoing) => {
     const reject = (status, message) => outgoing.writeHead(status, localHeaders).end(message);
@@ -63,12 +75,13 @@ export function createLocalServer({geminiKey = ''} = {}) {
       }
       let body;
       if (!read) {
-        if (Number(incoming.headers['content-length']) > 8192) return reject(413,'Request too large');
+        const limit = target.pathname === '/api/plan-brief' ? 65536 : 8192;
+        if (Number(incoming.headers['content-length']) > limit) return reject(413,'Request too large');
         const parts = [];
         let length = 0;
         for await (const part of incoming) {
           length += part.length;
-          if (length > 8192) return reject(413,'Request too large');
+          if (length > limit) return reject(413,'Request too large');
           parts.push(part);
         }
         body = Buffer.concat(parts);

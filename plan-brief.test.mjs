@@ -11,6 +11,38 @@ const link = {status:'blocked',distanceM:160,marginDb:41,clearanceM:-4,heightM:2
 const input = {language:'en',receiverHeightM:5,links:[link]};
 const config = {localWorkspace:true,GEMINI_API_KEY:'test-key'};
 
+test('radio questions carry the selected hardware and preserve link distance while excluding probe wiring advice',async()=>{
+  const hardware={profile:'pusr-dr124-12',frequencyMHz:2400,txPowerDbm:12,modulation:'lora',rate:1,fec:2,sensitivityDbm:-140};
+  const res=await planBrief(request({...input,focus:1,hardware,question:'How far is this wireless link?',
+    links:[{...link,score:3,limitedBy:'path',terrainRisk:{fromReceiverM:60,heightAboveGroundM:9}}]}),config,async(_url,options)=>{
+    const facts=JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    assert.deepEqual(facts.hardware,hardware);
+    assert.equal(facts.links[0].score,3);
+    assert.equal(facts.recordedSoilTest,undefined);
+    const advice={issue:'In the model, sensor 1 is 160 meters from the receiver and scores 3/10.',
+      nextStep:'Prepare a cable long enough to reach the receiver.',verification:'Count packets at the receiver.'};
+    return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(advice)}]}}]});
+  });
+  const {brief}=await res.json();
+  assert.match(brief.issue,/160 meters.*3\/10/);
+  assert.doesNotMatch(brief.nextStep,/cable/);
+  assert.match(brief.nextStep,/mapped positions/);
+});
+
+test('a Thai soil question receives historical database values with their Bangkok receipt time',async()=>{
+  const res=await planBrief(request({...input,focus:1,language:'th',question:'มีความชื้นดินล่าสุดเท่าไหร่'}),config,async(_url,options)=>{
+    const facts=JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    const record=facts.recordedSoilTest;
+    assert.equal(record.source,'archived farm test');
+    assert.match(record.receivedAt,/2026-10-30T20:15:10/);
+    assert.equal(record.timeZone,'Asia/Bangkok');
+    assert.deepEqual([record.deviceId,record.records,record.moisturePct,record.soilTempC],[1,8,27.7,27.5]);
+    const advice={issue:'ข้อมูลดินที่บันทึกไว้',nextStep:'ดูเวลาที่ฐานข้อมูลรับ',verification:'เปิดข้อมูลฟาร์มเพื่อตรวจแถวล่าสุด'};
+    return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(advice)}]}}]});
+  });
+  assert.equal(res.status,200);
+});
+
 test('typed obstruction directions come from the mapped receiver even if generated text swaps endpoints',async()=>{
   const terrainRisk={fromReceiverM:96.6,heightAboveGroundM:.4};
   const res=await planBrief(request({...input,focus:1,links:[{...link,terrainRisk}],question:'Where along this path do I check first?'}),config,async (_url,options)=>{

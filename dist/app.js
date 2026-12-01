@@ -13,7 +13,7 @@ import {mountObstacleMap} from './obstacle-map.js';
 import {mountForest3D} from './forest-3d.js?v=20261201';
 import {loadForestTerrain} from './forest-data.js';
 import {createPilotExample} from './field-pilot-model.js?v=20261201';
-import {formatLinkDistance} from './signal-overview-model.js';
+import {formatLinkDistance,pilotLinkComparison} from './signal-overview-model.js';
 import {mountAdvisor} from './advisor-ui.js';
 import {compareSites,planKey,currentChoice} from './planning.js';
 import {t, language, setLanguage} from './i18n.js';
@@ -863,14 +863,18 @@ mountPlanAI({
  showTerrainPoint:signalView.showTerrainPoint,
  getProposal:()=>{
    const preview=visualAdvice.getPreview();
-   if(preview)return {before:state.gateway,after:preview.trial.gateway,preview:true,afterLinks:preview.after,
+   if(preview)return {before:state.gateway,after:preview.trial.gateway,preview:true,beforeLinks:preview.before,afterLinks:preview.after,
      readyBefore:preview.before.filter(link=>link.ready).length,readyAfter:preview.after.filter(link=>link.ready).length,
      moveM:preview.moved,raiseM:preview.height-state.gateway.height};
-   if(pilot&&activePilotLayout()&&!terrainPanel.context())return {before:pilot.original.gateway,after:pilot.revised.gateway,
-     readyBefore:pilot.originalReady,readyAfter:pilot.revisedReady,moveM:pilot.moved,raiseM:pilot.raised};
+   const layout=activePilotLayout();
+   if(pilot&&layout){
+     const terrain=terrainPanel.context();
+     const pair=pilotLinkComparison(pilot,terrain);
+     if(pair)return {...pair,displayedLayout:layout};
+   }
    const r=visualAdvice.getRecommendation();
    if(!r)return null;
-   return {before:state.gateway,after:r.position??state.gateway,
+   return {before:state.gateway,after:r.position??state.gateway,beforeLinks:r.beforeLinks,afterLinks:r.afterLinks,
      readyBefore:r.ready,readyAfter:r.next,moveM:r.moved,raiseM:r.add};
  },
 });

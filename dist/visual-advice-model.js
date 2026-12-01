@@ -41,7 +41,7 @@ export function suggestAdjustment(s, positions = []) {
     Number(Boolean(position))<Number(Boolean(best.position))||
     Boolean(position)===Boolean(best.position)&&(add<best.add||add===best.add&&moved<best.moved)
    ));
-   if(better)best={add,position,moved,ready,next};
+   if(better)best={add,position,moved,ready,next,beforeLinks:baseline,afterLinks:outcomes};
   }
  }
  return best;

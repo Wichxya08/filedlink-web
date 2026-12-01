@@ -9,6 +9,14 @@ const legalRoutes = new Set(['/privacy','/terms']);
 async function route(request,env,url) {
   const read = request.method === 'GET' || request.method === 'HEAD';
   if (url.pathname === '/api/plan-brief') return planBrief(request,env);
+  if (url.pathname === '/api/settings/gemini' && env.localWorkspace && env.connectGemini) {
+    if (request.method !== 'POST') return apiError(405,'method_not_allowed','Use POST.',{Allow:'POST'});
+    if (request.headers.get('origin') !== url.origin) return apiError(403,'invalid_origin','Same-origin requests only.');
+    if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return apiError(415,'invalid_type','Use JSON.');
+    const data = await request.json().catch(() => null);
+    const result = await env.connectGemini(data?.key);
+    return result.available ? Response.json({available:true}) : apiError(result.status,result.error,'Could not connect Gemini.');
+  }
   if (url.pathname === '/api/demo/hillside') return hillsideDemo(request);
   if (/^\/api\/notifications(?:\/[^/]+)?$/.test(url.pathname)) return notifications(request,env,url);
   if (url.pathname.startsWith('/api/')) return apiError(404,'not_found','API route not found.');

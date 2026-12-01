@@ -1,10 +1,8 @@
+import {buildBriefInput,terrainCheck} from './advisor-context.js';
 import {localServices} from './runtime.js';
 import {language, t} from './i18n.js';
-import {distance} from './model.js';
-import {matchingTest} from './advisor-model.js';
 import {linkOutcome} from './visual-advice-model.js';
 import {formatLinkDistance} from './signal-overview-model.js';
-import {insideNoGo,nodeTargetStatus,receiverSiteStatus} from './placement-model.js';
 
 const L = (th,en) => language === 'en' ? en : th;
 const fmt = meters => formatLinkDistance(meters, L('th-TH','en'));
@@ -37,60 +35,11 @@ const actions = {
   trial:['ใช้ตำแหน่งที่วางไว้เป็นจุดเริ่มต้นของการทดสอบ','Start a field test with the planned placements.'],
 };
 const obstacleNames = {trees:['แนวไม้','Tree cover'], building:['อาคารหรือกำแพง','Building or wall'], greenhouse:['โรงเรือน','Greenhouse']};
-const round = number => Number.isFinite(number) ? Math.round(number*10)/10 : null;
-const terrainCheck = a => a?.terrainStatus==='ready'&&a.minimum<0
-  ? {fromReceiverM:round(a.d*a.worst.t),heightAboveGroundM:round(a.worst.surface-a.worst.terrain)} : null;
-
-export function buildBriefInput(plan, focusedNodeId, proposal, topic, locale, question = '') {
-  const links = plan.nodes.map(node => {
-    const {analysis,status} = linkOutcome(plan,node);
-    const obstruction = plan.obstacles.find(item => item.id === analysis.obstructions?.[0]?.id);
-    const measured = plan.tests.filter(test => matchingTest(test,plan,node)).sort((a,b) => Date.parse(b.time)-Date.parse(a.time))[0];
-    return {
-      status,distanceM:Math.round(analysis.d),marginDb:round(analysis.modeledMargin),clearanceM:status==='unknown'?null:round(analysis.minimum),heightM:node.height,
-      ...(status==='unknown'?{unknownReason:analysis.radioState!=='ready'?'radio':analysis.terrainStatus!=='ready'?'terrain':'canopy'}:{}),
-      ...((plan.trees?.length??0)>0&&analysis.canopy?{canopy:{depthM:round(analysis.canopy.depthM),directTrees:analysis.canopy.hits.length,nearbyTrees:analysis.canopy.possibleFresnelTrees.length,
-        calibration:analysis.canopy.calibration,attenuationDb:round(analysis.canopy.attenuationDb),scoringApplied:analysis.canopyUsable}}:{}),
-      ...(analysis.terrainStatus==='ready'&&analysis.minimum<0?{terrainRisk:terrainCheck(analysis)}:{}),
-      obstacle:obstruction ? {type:obstruction.category,heightM:obstruction.height} : null,
-      measuredTest:measured ? {sent:measured.sent,received:measured.received} : null,
-    };
-  });
-  const order = Object.keys(statuses);
-  let index = plan.nodes.findIndex(node => node.id === focusedNodeId);
-  if (index < 0 && links.length) {
-    index = links.reduce((first,link,i) => {
-      const rank = order.indexOf(link.status), previous = order.indexOf(links[first].status);
-      return rank < previous || (rank === previous && link.distanceM > links[first].distanceM) ? i : first;
-    }, 0);
-  }
-  const node = plan.nodes[index];
-  const trial = proposal?.afterLinks?.[index];
-  const receiverSite=plan.receiverSites?.find(site=>site.id===plan.gateway.siteId);
-  const receiverStatus=insideNoGo(plan.gateway,plan.noGoAreas)?'blocked':receiverSite?receiverSiteStatus(receiverSite,plan.gateway).status:'unknown';
-  const target=node?nodeTargetStatus(node,plan):null;
-  return {
-    language:locale,topic,receiverHeightM:plan.gateway.height,focus:index >= 0 ? index+1 : null,links,
-    ...(node?{placement:{receiver:{surveyed:Boolean(receiverSite),inNoGo:insideNoGo(plan.gateway,plan.noGoAreas),status:receiverStatus,
-      power:receiverSite?.power??'unknown',backhaul:receiverSite?.backhaul??'unknown',access:receiverSite?.access??'unknown',
-      mastHeightM:round(plan.gateway.height),mastLimitM:round(receiverSite?.mastLimitM??null)},
-      sensorTarget:{marked:Boolean(node.target),status:target.status,distanceM:round(target.distanceM),
-        targetZoneRadiusM:round(node.targetZoneRadiusM),maxCableLengthM:round(node.maxCableLengthM)}}}:{}),
-    ...(question ? {question} : {}),
-    comparison:proposal&&node ? {
-      readyBefore:proposal.readyBefore,readyAfter:proposal.readyAfter,moveM:Math.round(proposal.moveM),raiseM:round(proposal.raiseM),
-      distanceBeforeM:Math.round(distance(proposal.before,node)),distanceAfterM:Math.round(distance(proposal.after,node)),
-      ...(proposal.preview ? {preview:true} : {}),
-      ...(trial ? {statusAfter:trial.status,clearanceAfterM:trial.status==='unknown'?null:round(trial.analysis.minimum),terrainRisk:terrainCheck(trial.analysis)} : {}),
-    } : null,
-  };
-}
-
 function baseline(data) {
   const link = data.links[data.focus-1];
   if (!link) return null;
   const change = data.comparison;
-  const test = link.measuredTest;
+  const test = change?.preview ? null : link.measuredTest;
   const name = `Node ${data.focus}`;
   const obstacle = obstacleNames[link.obstacle?.type];
   const receiver=data.placement?.receiver,target=data.placement?.sensorTarget;
@@ -135,7 +84,7 @@ function baseline(data) {
 }
 
 function keepClaimsWithinEvidence(brief,data) {
-  const hasTest = Boolean(data.links[data.focus-1]?.measuredTest);
+  const hasTest = !data.comparison?.preview && Boolean(data.links[data.focus-1]?.measuredTest);
   const unmeasured = /(?:ทำให้)?สัญญาณ(?:ขาดช่วง|ขาดหาย|หลุด)|ส่ง(?:ข้อมูล)?ไม่ถึง|รับ(?:ข้อมูล|แพ็กเก็ต)ไม่ได้|signal (?:is|was|becomes) intermittent|packets (?:were|are) lost|cannot transmit/i;
   const movesSensor = /ย้าย(?:ตำแหน่ง)?\s*(?:เซนเซอร์|จุดวัด|โหนด)|(?:move|relocate)\s+(?:(?:the|your)\s+)?(?:sensor|node)/i;
   const fallback = baseline(data);
@@ -159,6 +108,7 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
       <label for="field-ai-question"></label>
       <div class="field-ai-input-row"><input id="field-ai-question" type="text" maxlength="280" autocomplete="off" aria-describedby="field-ai-question-hint"><button type="submit" class="field-ai-send"></button></div>
       <p id="field-ai-question-hint"></p>
+      <a class="field-ai-connect" target="_blank" rel="noopener noreferrer" hidden></a>
     </form>
     <p class="field-ai-question-answered" hidden></p>
     <div class="field-ai-output"></div>
@@ -174,18 +124,23 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
   let topic = 'priority', question = '', enabled = false, timer, request, viewKey, planViewKey;
   const active = () => !panel.closest('.page').hidden;
 
-  let geminiReady = false;
+  let geminiReady = false, checking = false, connectionIssue = '';
   const briefApi = new URL('./api/plan-brief',import.meta.url);
 
   async function checkGemini(){
+    if(checking)return;
+    checking=true;
     let state = 'unavailable';
     if (localServices) {
       try {
-        const response = await fetch(briefApi,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(6000)});
-        if (response.ok && (await response.json()).available) state = 'ready';
-      } catch { /* The map model keeps working when the advisor service is unavailable. */ }
+        const response = await fetch(briefApi,{headers:{Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(9500)});
+        const result = response.ok ? await response.json() : {error:'gemini_unavailable'};
+        connectionIssue = result.error || '';
+        if (result.available) state = 'ready';
+      } catch { connectionIssue = 'gemini_unavailable'; }
     }
     geminiReady = state === 'ready';
+    checking=false;
     document.dispatchEvent(new CustomEvent('filedlink-gemini-status',{detail:{state}}));
     refresh();
   }
@@ -231,25 +186,44 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
         if(terrainCheck(a))showTerrainPoint(a.worst);
       };
     }
-    $('.field-ai-context').textContent = node ? `Node ${data.focus} · ${t(node.name)} · ${fmt(link.distanceM)}` : L('คำแนะนำตามแผนของคุณ','Guidance for your placements');
+    const activeScore = data.comparison?.preview ? data.comparison.scoreAfter : link?.score;
+    const activeDistance = data.comparison?.preview ? data.comparison.distanceAfterM : link?.distanceM;
+    const scoreLabel = activeScore == null ? L('รอข้อมูลคะแนน','Score pending') : `${activeScore}/10`;
+    $('.field-ai-context').textContent = node ? `Node ${data.focus} · ${t(node.name)} · ${fmt(activeDistance)} · ${scoreLabel}` : L('คำแนะนำตามแผนของคุณ','Guidance for your placements');
     chips.setAttribute('aria-label', L('เลือกคำถามให้ Gemini','Choose a question for Gemini'));
     for (const button of chips.querySelectorAll('button')) {
       button.textContent = L(...topics[button.dataset.topic]);
       button.setAttribute('aria-pressed', String(!question && topic === button.dataset.topic));
       button.disabled = !data.links.length;
     }
-    run.disabled = !data.links.length || !geminiReady;
-    run.textContent = request ? L('หยุดรอคำตอบ','Stop waiting') : question ? L('ถามคำถามเดิมอีกครั้ง','Ask again') : L('ถาม Gemini','Ask Gemini');
+    const retryConnection = !geminiReady && Boolean(connectionIssue) &&
+      !['invalid_gemini_key','gemini_access_denied','model_unavailable'].includes(connectionIssue);
+    run.disabled = !data.links.length || (!geminiReady && !retryConnection);
+    run.textContent = retryConnection ? L('ลองเชื่อมต่ออีกครั้ง','Retry connection') : request ? L('หยุดรอคำตอบ','Stop waiting') : question ? L('ถามคำถามเดิมอีกครั้ง','Ask again') : L('ถาม Gemini','Ask Gemini');
     run.title = L('ใช้ระยะ ผลคำนวณ และจำนวนแพ็กเก็ตที่บันทึก','Uses distance, modeled link metrics, and recorded packet counts.');
     compose.querySelector('label').textContent = L('พิมพ์คำถามของคุณ','Ask your own question');
     input.placeholder = L('เช่น ถ้ายกตัวรับขึ้นอีก 2 เมตร จะช่วยไหม?','Would raising the receiver by 2 m help?');
     input.disabled = !data.links.length || !geminiReady;
     send.disabled = input.disabled || !input.value.trim();
     send.textContent = L('ส่งคำถาม','Send');
-    $('#field-ai-question-hint').textContent = !geminiReady
-      ? L('คำแนะนำจากแผนดูได้ทันที เปิดเว็บบนคอมและตั้งค่า Gemini เพื่อถามเพิ่มเติม','Map guidance is ready. To ask Gemini, run FiledLink locally with a Gemini key.')
-      : L('Gemini จะใช้คำถามนี้และข้อมูลจากแผนที่กำลังดู','Gemini uses your question and the layout you’re viewing.');
-    $('.field-ai-basis').textContent = link?.measuredTest
+    const connect = $('.field-ai-connect');
+    connect.hidden = !localServices || geminiReady || retryConnection;
+    if(!connect.hidden){
+      const setup=new URL('./settings/gemini',import.meta.url);
+      setup.searchParams.set('lang',language);
+      const current=new URL(location.href);
+      for(const key of ['example','view']) if(current.searchParams.has(key)) setup.searchParams.set(key,current.searchParams.get(key));
+      connect.href=setup.href;
+      connect.textContent=L('เชื่อม Gemini บนเครื่องนี้','Connect Gemini on this computer');
+    }
+    $('#field-ai-question-hint').textContent = retryConnection
+      ? connectionIssue==='quota' ? L('โควตา Google เต็ม ลองอีกครั้งเมื่อโควตาคืน','Google quota has been reached. Retry when quota is available.')
+        : L('ยังติดต่อ Google ไม่ได้ ลองเชื่อมต่ออีกครั้งได้ที่ปุ่มด้านล่าง','Google could not be reached. Retry the connection below.')
+      : !geminiReady
+      ? localServices ? L('เชื่อมคีย์ครั้งเดียว แล้วกลับมาถามจากแผนนี้ได้เลย','Connect your key once, then ask about this plan.')
+        : L('เปิด FiledLink บนคอมเพื่อเชื่อม Gemini','Run FiledLink locally to connect Gemini.')
+      : L('ถามเรื่องจุดที่เลือก คะแนน ผลก่อน–หลัง หรือค่าดินที่บันทึกไว้','Ask about this sensor, its score, a receiver move or the recorded soil test.');
+    $('.field-ai-basis').textContent = link?.measuredTest && !data.comparison?.preview
       ? L('อ้างอิงแผนและผลทดสอบที่บันทึกไว้','Based on the plan and a recorded field test.')
       : L('ประเมินจากแผน · ยืนยันผลด้วยการทดสอบที่สวน','Based on the plan · Confirm the link in the field.');
   }
@@ -320,9 +294,15 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
         status.textContent = error === 'gemini_busy' ? L('Gemini ยังไม่ว่าง ข้อแนะนำด้านบนคำนวณจากแผนที่เลือก คุณลองย้ายตัวรับหรือบันทึกผลต่อได้เลย','Gemini is busy. The guidance above comes from your selected plan. You can still compare locations or record a test.')
           : error === 'quota' ? L('โควตา Gemini เต็ม ตอนนี้ใช้คำแนะนำจากแผนได้','Gemini quota reached. The plan guidance above is available.')
           : error === 'gemini_timeout' ? L('Gemini ตอบช้า ลองกดถามอีกครั้ง','Gemini took too long. Ask again to retry.')
+          : ['invalid_gemini_key','gemini_access_denied','model_unavailable'].includes(error) ? L('Google ยังไม่อนุญาตให้ใช้คีย์นี้กับโมเดล ลองเชื่อมคีย์ใหม่','Google could not use this key with the model. Reconnect it on this computer.')
           : error === 'sign_in_required' ? L('เปิดหน้านี้ใหม่แล้วเข้าสู่ระบบ FiledLink เพื่อถาม Gemini','Reload the page and sign in to FiledLink to use Gemini.')
           : error === 'invalid_plan' ? L('Gemini อ่านแผนนี้ไม่ได้ ลองตรวจตำแหน่งและความสูงของอุปกรณ์','Gemini could not read this plan. Check the device placements and heights.')
           : L('ตอนนี้ติดต่อ Gemini ไม่ได้ ข้อแนะนำด้านบนมาจากแผนที่เลือก','Gemini is unavailable. The guidance above comes from your selected plan.');
+        if(['invalid_gemini_key','gemini_access_denied','model_unavailable'].includes(error)) {
+          geminiReady=false;
+          connectionIssue=error;
+          captions(data);
+        }
         return;
       }
       const brief = keepClaimsWithinEvidence(result.brief,data);
@@ -351,6 +331,7 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
     chips.append(button);
   }
   run.onclick = () => {
+    if (!geminiReady) { void checkGemini(); return; }
     if (request) {
       enabled = false;
       stopPending();
@@ -376,6 +357,13 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
   window.addEventListener('signal-focus',() => refresh(400));
   window.addEventListener('signal-preview',() => refresh(750));
   document.addEventListener('filedlink-languagechange',() => refresh(400));
+  if(localServices){
+    if(typeof BroadcastChannel !== 'undefined'){
+      const changes=new BroadcastChannel('filedlink-gemini');
+      changes.onmessage=event=>{if(event.data==='connected')void checkGemini();};
+    }
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!geminiReady)void checkGemini();});
+  }
   void checkGemini();
   refresh();
 }

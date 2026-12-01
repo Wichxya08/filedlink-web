@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="th">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Gemini · FiledLink</title><link rel="stylesheet" href="./gemini.css"><script type="module" src="./gemini.js"></script></head>
+<body><main><header><b>FiledLink</b><nav aria-label="Language"><button type="button" lang="th" data-language="th">ไทย</button><button type="button" lang="en" data-language="en">EN</button></nav></header>
+<h1 id="title">เชื่อม Gemini</h1>
+<p id="intro">ใช้คีย์จาก Google AI Studio เพื่อให้ Gemini ตอบตามแผนที่คุณวาง</p>
+<form method="post" autocomplete="off">
+<label for="gemini-key" id="key-label">คีย์ Gemini API</label>
+<input id="gemini-key" type="password" required maxlength="256" autocomplete="off" autocapitalize="none" spellcheck="false">
+<p><a id="google" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">เปิด Google AI Studio</a></p>
+<button id="connect" type="submit">ทดสอบและเชื่อม</button></form>
+<p id="state" role="status" aria-live="polite"></p>
+<a id="back" href="../#advisor">กลับไปเช็กสัญญาณ</a>
+</main></body></html>

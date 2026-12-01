@@ -7,6 +7,7 @@ Plan a LoRa sensor installation, inspect terrain in 3D, compare receiver sites a
 1. ติดตั้ง **Node.js 22.12 ขึ้นไป** ถ้าเครื่องยังไม่มี
 2. บน GitHub กด **Code → Download ZIP** แล้วแตกไฟล์
 3. ดับเบิลคลิก **Start-FiledLink.cmd** เบราว์เซอร์จะเปิด [FiledLink บนเครื่องนี้](http://localhost:5180/) เปิดหน้าต่างที่รันเว็บค้างไว้ระหว่างใช้งาน ปิดด้วย Ctrl+C
+4. ถ้าอยากลองถาม Gemini ให้เปิด [แปลงตัวอย่างบนเขา](http://localhost:5180/?example=hill&view=3d#advisor) เลือกเซ็นเซอร์ แล้วพิมพ์คำถาม เช่น “ถ้าย้ายตัวรับ จุดนี้จะได้กี่คะแนนและห่างเท่าไร?” บนเครื่องใหม่ กด **เชื่อม Gemini บนเครื่องนี้** แล้ววางคีย์จาก Google AI Studio เพียงครั้งเดียว
 
 ## Run locally
 
@@ -23,7 +24,8 @@ Open [http://localhost:5180/](http://localhost:5180/). All application modules, 
 - [Place sensors on the hillside](http://localhost:5180/?example=hill&view=3d#planner). Three sensors share one receiver. Move the receiver, then open **Check signal** to compare distances and estimated paths.
 - [Read the recorded sensor test](http://localhost:5180/#data). The archive contains eight soil readings from device 1 on **30 October 2026**, shown in Bangkok time. The hillside practice stream is separately labeled.
 - For live readings, choose **Live farm**, sign in with an authorized farm account and refresh. FiledLink checks farm membership and reads the existing Supabase RPC. This release does not provision a database or upload readings.
-- For the optional Gemini advisor, copy `.env.example` to `.env`, set your own `GEMINI_API_KEY`, restart the server and open **Check signal**. The server keeps the key on your computer. Plan scores and built-in guidance are available without a key.
+- In **Check signal**, select a sensor and ask Gemini a question about its score, the distance after a receiver move, or a field test. Switching between **Before move** and **After move** keeps that sensor selected. Soil-reading questions can reference the dated archive from **Sensor readings**.
+- To connect a different computer, open [Gemini settings](http://localhost:5180/settings/gemini?lang=en), paste a Google AI Studio key, and select **Test and connect**. A successful reply saves the key for this operating-system user. On Windows the local server encrypts it with Windows user protection. The project ZIP contains no key. Alternatively, set `GEMINI_API_KEY` in the local server environment and restart. A key saved in settings takes precedence.
 
 ## Browser and network
 

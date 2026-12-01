@@ -1,5 +1,5 @@
 import {language, t} from './i18n.js';
-import {coordinates, formatLinkDistance, signalOverview} from './signal-overview-model.js';
+import {coordinates, formatLinkDistance, signalOverview,pilotLinkComparison} from './signal-overview-model.js';
 import {deliveryPercent} from './field-pilot-model.js';
 import {estimateLinkScore,FULL_CLEARANCE,FULL_RESERVE_DB} from './link-score.js';
 import {forestTerrainSource, loadForestTerrain, loadForestCover} from './forest-data.js';
@@ -199,7 +199,6 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
 
   function renderPriority() {
     const first = overview.priority, box = $('.signal-priority');
-    const terrainDemo = ['forest','hill'].includes(pilot?.kind);
     const title = first ? L('เริ่มที่ ', 'Start with ') + t(first.node.name)
       : overview.links.length ? L('แผนนี้มีผลทดสอบครบทุกจุดแล้ว', 'Every planned sensor has a recorded result')
       : L('เพิ่มจุดที่อยากวัดในสวน', 'Add a spot you want to monitor');
@@ -207,15 +206,12 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       L(`${fmt(first.meters)} จากตัวรับ`,`${fmt(first.meters)} from the receiver`),L(...labels[first.status])].filter(Boolean).join(' · ')
       : overview.links.length ? L('เลือกจุดจากรายการเพื่อดูผล', 'Select a sensor to see its result.')
       : L('เลือกอย่างน้อย 1 จุด แล้วกลับมาเช็กสัญญาณ', 'Place at least one sensor, then check the link.');
-    let comparison;
+    const layouts = pilotLinkComparison(pilot,plan.terrain);
+    const comparison = layouts ? [layouts.readyBefore,layouts.readyAfter] : null;
     const adjustFirst = first && ['blocked','tight','weak'].includes(first.status);
     const action = adjustFirst ? L('ลองปรับจุดนี้ →','Improve this link →')
       : first?.status === 'trial' ? (pilot ? L('ลองบันทึกผลซ้อม →','Try a field test →') : L('บันทึกผลหน้างาน →','Record a field test →'))
       : L('ดูว่าต้องเช็กอะไร →','See what to check →');
-    if(terrainDemo&&plan.terrain?.status==='ready'){
-      comparison=[pilot.original,pilot.revised].map(layout=>
-        signalOverview({...layout,terrain:plan.terrain},true).links.filter(link=>link.status==='trial').length);
-    }
     box.innerHTML = `
       <div class="signal-first"><div><strong>${esc(title)}</strong><span>${esc(copy)}</span></div>
         ${first ? `<button type="button" data-priority>${action}</button>`
@@ -238,6 +234,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       </div>` : ''}`;
     box.querySelectorAll('[data-layout]').forEach(button => {
       button.onclick = () => {
+        selected = focusedNode();
         pilot.select(button.dataset.layout);
         box.querySelector(`[data-layout="${button.dataset.layout}"]`)?.focus({preventScroll:true});
       };

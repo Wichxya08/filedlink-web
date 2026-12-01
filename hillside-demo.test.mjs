@@ -8,6 +8,8 @@ import {forestElevation,forestLinks} from './dist/forest-3d-model.js';
 import {hillsideSensors} from './dist/hillside-example.js';
 import {distance,inside,validate} from './dist/model.js';
 import {hillsideIntervalMs,hillsideSnapshot} from './worker/hillside-demo.js';
+import {buildBriefInput} from './dist/advisor-context.js';
+import {pilotLinkComparison,signalOverview} from './dist/signal-overview-model.js';
 import worker from './worker/index.js';
 
 test('the 300-rai demo has three mapped sensors and complete terrain for both receiver locations',()=>{
@@ -40,6 +42,34 @@ test('simulated packets agree with the mapped sensors and advance every five sec
     assert.equal(row.time,now-Math.floor(i/3)*hillsideIntervalMs);
     assert.ok(sensor.metrics.every(key=>Number.isFinite(row[key])));
   });
+});
+
+test('the advisor uses the same hillside sensor, distances and scores as both layouts on the signal map',()=>{
+  const pilot=createPilotExample('hill');
+  const grid=JSON.parse(readFileSync(new URL('./dist/forest-terrain/grid.json',import.meta.url)));
+  const terrain={status:'ready',sample:forestElevation(grid,proj4)};
+  assert.equal(pilotLinkComparison(pilot,{status:'loading'}),null);
+  const pair=pilotLinkComparison(pilot,terrain);
+  for(const [displayedLayout,meters,score] of [['original',781,1],['revised',650,10]]){
+    const plan={...pilot[displayedLayout],terrain};
+    const map=signalOverview(plan,true);
+    const input=buildBriefInput(plan,'node-3',{...pair,displayedLayout},'placement','th');
+    const link=input.links[input.focus-1];
+    assert.equal(input.focus,3);
+    assert.deepEqual(input.links.map(item=>item.score),map.links.map(item=>item.score?.value??null));
+    assert.equal(link.distanceM,meters);
+    assert.equal(link.score,score);
+    assert.equal(link.measuredTest,null);
+    assert.equal(input.hardware.frequencyMHz,2400);
+    assert.equal(input.hardware.txPowerDbm,12);
+    assert.deepEqual([input.comparison.readyBefore,input.comparison.readyAfter],[1,2]);
+    assert.deepEqual([input.comparison.scoreBefore,input.comparison.scoreAfter],[1,10]);
+    assert.deepEqual([input.comparison.distanceBeforeM,input.comparison.distanceAfterM],[781,650]);
+    assert.equal(input.comparison.moveM,184);
+    assert.equal(input.comparison.displayedLayout,displayedLayout);
+    if(displayedLayout==='original') assert.equal(link.terrainRisk.fromReceiverM,96.6);
+    else assert.equal(link.terrainRisk,undefined);
+  }
 });
 
 test('the demo endpoint serves fresh JSON without a farm connection and rejects writes',async()=>{
