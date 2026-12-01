@@ -101,7 +101,7 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
   panel.innerHTML = `
     <div class="field-ai-top">
       <span class="field-ai-mark" aria-hidden="true">✦</span>
-      <div><h2></h2><p class="field-ai-context"></p></div>
+      <div><h2 tabindex="-1"></h2><p class="field-ai-context"></p></div>
     </div>
     <div class="field-ai-topics" role="group"></div>
     <form class="field-ai-compose">
@@ -351,6 +351,13 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
     enabled = true;
     refresh(0,{force:true});
   });
+  function openQuestion() {
+    if (!active()) return;
+    const target=input.disabled ? $('h2') : input;
+    target.focus({preventScroll:true});
+    compose.scrollIntoView({block:'center'});
+  }
+  document.getElementById('signal-ask-shortcut')?.addEventListener('click',openQuestion);
   window.addEventListener('plan-updated',() => refresh(550));
   window.addEventListener('terrain-updated',() => refresh(550));
   window.addEventListener('hashchange',() => refresh());
@@ -366,4 +373,5 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
   }
   void checkGemini();
   refresh();
+  if (localServices && new URLSearchParams(location.search).get('ask')==='1') requestAnimationFrame(openQuestion);
 }

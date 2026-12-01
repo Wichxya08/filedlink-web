@@ -6,6 +6,7 @@ import {forestTerrainSource, loadForestTerrain, loadForestCover} from './forest-
 import {forestCells,forestVegetationFeatures} from './forest-3d-model.js?v=20261201';
 import {addVegetationLayers} from './vegetation-layers.js';
 import {canopyEvidence} from './orchard-ui.js';
+import {localServices} from './runtime.js';
 
 const L = (th, en) => language === 'en' ? en : th;
 const TERRAIN_SOURCE = 'signal-dem';
@@ -47,7 +48,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
   root.innerHTML = `
     <header class="signal-heading">
       <div><h1></h1><p></p></div>
-      <div class="signal-heading-actions"><a href="#planner" data-signal-edit></a><a href="#validation" data-signal-tests></a><button type="button" data-signal-scores></button></div>
+      <div class="signal-heading-actions"><a href="#planner" data-signal-edit></a><a href="#validation" data-signal-tests></a><button type="button" data-signal-scores></button><button type="button" id="signal-ask-shortcut" aria-controls="signal-ai" hidden></button></div>
       <dl class="signal-at-a-glance"><div><dt></dt><dd></dd></div><div><dt></dt><dd></dd></div><div><dt></dt><dd></dd></div><div><dt></dt><dd></dd></div></dl>
     </header>
     <div class="signal-priority"></div>
@@ -100,6 +101,8 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     $('[data-signal-edit]').textContent = terrainDemo ? L('ดูแผนที่ 3D →', 'View the 3D map →') : L('← แก้ตำแหน่ง', '← Edit placements');
     $('[data-signal-tests]').textContent = L('ผลทดสอบ', 'Field tests');
     $('[data-signal-scores]').textContent = L('ดูคะแนนแต่ละจุด ↓', 'Sensor scores ↓');
+    $('#signal-ask-shortcut').hidden = !localServices || !overview.links.length;
+    $('#signal-ask-shortcut').textContent = L('ถาม Gemini เกี่ยวกับจุดนี้','Ask Gemini about this sensor');
     const scored = overview.links.filter(link=>link.score);
     const totals = [
       [L('เซนเซอร์ในแผน','Planned sensors'), overview.links.length],
