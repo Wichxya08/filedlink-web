@@ -1,0 +1,72 @@
+{
+  "source": "LoRa Smart Farm / public.readings",
+  "device": {
+    "id": 1,
+    "name": "iorss0"
+  },
+  "selection": "The last 8 records for device 1 received on 2026-10-30 in Asia/Bangkok. Soil measurements only.",
+  "time_field": "created_at",
+  "time_zone": "Asia/Bangkok",
+  "units": {
+    "soil_humi": "%",
+    "soil_temp": "°C"
+  },
+  "readings": [
+    {
+      "id": 27,
+      "device_id": 1,
+      "created_at": "2026-10-30T16:35:09.192229+07:00",
+      "soil_humi": 27.9,
+      "soil_temp": 26.3
+    },
+    {
+      "id": 28,
+      "device_id": 1,
+      "created_at": "2026-10-30T16:55:08.889072+07:00",
+      "soil_humi": 27.9,
+      "soil_temp": 26.6
+    },
+    {
+      "id": 29,
+      "device_id": 1,
+      "created_at": "2026-10-30T17:15:09.743031+07:00",
+      "soil_humi": 27.9,
+      "soil_temp": 26.8
+    },
+    {
+      "id": 30,
+      "device_id": 1,
+      "created_at": "2026-10-30T17:55:10.06356+07:00",
+      "soil_humi": 27.9,
+      "soil_temp": 27.1
+    },
+    {
+      "id": 31,
+      "device_id": 1,
+      "created_at": "2026-10-30T18:15:08.887668+07:00",
+      "soil_humi": 27.8,
+      "soil_temp": 27.1
+    },
+    {
+      "id": 32,
+      "device_id": 1,
+      "created_at": "2026-10-30T19:15:11.13665+07:00",
+      "soil_humi": 27.8,
+      "soil_temp": 27.4
+    },
+    {
+      "id": 33,
+      "device_id": 1,
+      "created_at": "2026-10-30T19:55:09.719654+07:00",
+      "soil_humi": 27.8,
+      "soil_temp": 27.5
+    },
+    {
+      "id": 34,
+      "device_id": 1,
+      "created_at": "2026-10-30T20:15:10.149774+07:00",
+      "soil_humi": 27.7,
+      "soil_temp": 27.5
+    }
+  ]
+}

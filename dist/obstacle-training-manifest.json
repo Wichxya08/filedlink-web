@@ -1,0 +1,142 @@
+{
+  "modelSha256": "71c80a0080890c15e8e0e881938e98e3080a265cf5f1a03441d6411a5275817b",
+  "training": [
+    {
+      "site": "ayutthaya",
+      "center": [
+        100.57,
+        14.35
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/x9dalr91of2id7qc2-0000008192-0000000000.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    },
+    {
+      "site": "chonburi",
+      "center": [
+        101.005,
+        13.36
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/x9dalr91of2id7qc2-0000000000-0000000000.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    },
+    {
+      "site": "nakhon-pathom",
+      "center": [
+        100.05,
+        13.82
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xfn1j3ifoj2pkzfil-0000000000-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    },
+    {
+      "site": "chiang-mai",
+      "center": [
+        98.98,
+        18.77
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xq7m9un1d6pc360ms-0000008192-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N18E096_Map.tif"
+    },
+    {
+      "site": "pak-chong",
+      "center": [
+        101.42,
+        14.6
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/x9dalr91of2id7qc2-0000008192-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    },
+    {
+      "site": "chanthaburi",
+      "center": [
+        102.094288,
+        12.616047
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/48N/xxldkip89dqs483ao-0000008192-0000000000.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E102_Map.tif"
+    },
+    {
+      "site": "phatthalung",
+      "center": [
+        100.09,
+        7.62
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xg6uhh63p0cg8qb6z-0000000000-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N06E099_Map.tif"
+    },
+    {
+      "site": "khon-kaen",
+      "center": [
+        102.809995,
+        16.490485
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/48N/xcmv2auqevzmujdtu-0000000000-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N15E102_Map.tif"
+    },
+    {
+      "site": "ranong",
+      "center": [
+        98.62,
+        9.94
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xfqra1xpdaf2vupmx-0000008192-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N09E096_Map.tif"
+    },
+    {
+      "site": "phetchaburi",
+      "center": [
+        99.96,
+        13.11
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/x9ekzz4d6z6jz7ygs-0000008192-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    }
+  ],
+  "test": [
+    {
+      "site": "kanchanaburi",
+      "center": [
+        99.490264,
+        14.019979
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xfn1j3ifoj2pkzfil-0000000000-0000000000.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    },
+    {
+      "site": "rayong",
+      "center": [
+        101.296054,
+        12.696033
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xjn4te1ira4xij3vb-0000008192-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N12E099_Map.tif"
+    },
+    {
+      "site": "chiang-rai",
+      "center": [
+        99.819964,
+        19.893093
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/x445zp5h7x4cwsogn-0000000000-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N18E099_Map.tif"
+    },
+    {
+      "site": "ubon-ratchathani",
+      "center": [
+        104.84,
+        15.22
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/48N/xicd5up4zpr6bzbn9-0000000000-0000008192.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N15E102_Map.tif"
+    },
+    {
+      "site": "surat-thani",
+      "center": [
+        99.33,
+        9.13
+      ],
+      "features": "https://storage.googleapis.com/alphaearth_foundations/satellite_embedding/v1/annual/2021/47N/xrbpwl0jp898qqh80-0000000000-0000000000.tiff",
+      "labels": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N09E099_Map.tif"
+    }
+  ]
+}

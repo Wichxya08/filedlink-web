@@ -1,0 +1,12 @@
+{
+  "name": "filedlink",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LoRa field planning, terrain inspection and farm sensor readings",
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "test": "node --test"
+  }
+}

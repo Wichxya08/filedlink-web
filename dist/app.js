@@ -1,0 +1,950 @@
+import {linkOutcome} from './visual-advice-model.js';
+import {mountPlanAI} from './plan-ai.js?v=20261201-map-reference';
+import {mountFloodMap} from './flood-map.js';
+import {mountFarmScenarios} from './farm-scenarios.js';
+import {mountVisualAdvice} from './visual-advice.js';
+import {installJourney} from './journey.js';
+import {fieldAt} from './map-links.js';
+import {installEasyFlow} from './easy-flow.js';
+import {mountSpotScore} from './spot-score-ui.js';
+import {mountSignalOverview} from './signal-overview.js?v=20261201';
+import {mountTerrainPanel} from './terrain-panel.js?v=20261130';
+import {mountObstacleMap} from './obstacle-map.js';
+import {mountForest3D} from './forest-3d.js?v=20261201';
+import {loadForestTerrain} from './forest-data.js';
+import {createPilotExample} from './field-pilot-model.js?v=20261201';
+import {formatLinkDistance} from './signal-overview-model.js';
+import {mountAdvisor} from './advisor-ui.js';
+import {compareSites,planKey,currentChoice} from './planning.js';
+import {t, language, setLanguage} from './i18n.js';
+import {ORIGIN,example,validate,ground,ll,xy,analyze,inside,distance} from './model.js';
+import {validateBoundary} from './plan-geometry.js';
+import {testSnapshot} from './experiment-context.js';
+import {matchingSetup} from './advisor-model.js';
+import {mountRadioProfile} from './radio-profile-ui.js?v=20261130';
+import {radioStatus} from './radio-profile.js';
+import {newTree,orchardRows,orchardFeatures} from './orchard-model.js';
+import {mountOrchard} from './orchard-ui.js';
+import {placementFeatures,nodeTargetStatus,insideNoGo} from './placement-model.js';
+import {mountPlacementUI} from './placement-ui.js';
+const directPages=new Set(['/planner','/advisor','/data','/guide','/validation','/recommendations']);
+if(!location.hash&&directPages.has(location.pathname)){
+  history.replaceState(history.state,'',location.pathname+location.search+'#'+location.pathname.slice(1));
+}
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let pinPending=null, pendingMarker=null, mapPreview=null, focusMapOnOpen=false,targetPickNodeId='';
+const markers=[];
+let renderAdvisor=()=>{},floodMap=null,obstacleMap=null,forest3D=null,signalView,terrainPanel,radioPanel,orchardPanel,placementPanel;
+function analyzedPlan(){
+  const terrain=terrainPanel?.context()??{status:'loading',revision:0};
+  return {...state,terrain};
+}
+let currentPage;
+const KEY='field-atlas-plan-v1';
+const exampleKind=new URLSearchParams(location.search).get('example');
+const hillside=exampleKind==='hill';
+const terrainPilot=hillside||exampleKind==='forest';
+const pilot=['1','forest','hill'].includes(exampleKind)?createPilotExample(exampleKind):null;
+if(pilot&&terrainPilot&&new URLSearchParams(location.search).get('orchard')==='1'){
+  const trees=orchardRows(pilot.original.origin,{rows:4,columns:7,spacing:10});
+  pilot.original.trees=trees;pilot.revised.trees=structuredClone(trees);
+}
+let state=pilot?structuredClone(pilot.original):example(),undo=[],selected='gateway',tool='inspect',viewer=null,scriptPromise=null,mapReady=false,draw=[],linkId='node-1',noticeTimer;
+let storageOK=true,savedPlan=false;
+if(!pilot){
+ try{
+  const saved=localStorage.getItem(KEY);
+  if(saved){state=validate(JSON.parse(saved));savedPlan=true;}
+  else $('#save-status').textContent='แผนเริ่มต้น · ระบบจะบันทึกเมื่อแก้ไข';
+ }catch{storageOK=false;}
+}
+state.mode='flat';
+validate(state);
+function normalizeExampleNames(plan){
+ const names={'Gateway':'ตัวรับหลัก','Soil node 01':'จุดวัดความชื้น 01','Weather node 02':'จุดวัดอากาศ 02','Example tree belt':'แนวต้นไม้ตัวอย่าง'};
+ for(const n of [plan.gateway,...plan.nodes,...plan.obstacles])n.name=names[n.name]||n.name;
+ return plan;
+}
+normalizeExampleNames(state);
+if(pilot){
+ normalizeExampleNames(pilot.original);
+ normalizeExampleNames(pilot.revised);
+ $('#pilot-banner').hidden=false;
+ $('#save-status').textContent='การแก้ตัวอย่างมีผลเฉพาะหน้านี้';
+ if(pilot.kind==='forest'){
+   $('#pilot-banner strong').textContent='สวนชายป่า 10 ไร่';
+   $('#pilot-banner > span > span').textContent='ห้วยเขย่ง จ.กาญจนบุรี · กรอบสมมติ 200 × 80 ม.';
+ }
+ if(hillside){
+   $('#pilot-banner strong').textContent='แปลงซ้อมบนเขา 300 ไร่';
+   $('#pilot-banner > span > span').textContent='ห้วยเขย่ง จ.กาญจนบุรี · แปลงสมมติ 800 × 600 ม.';
+   const readings=document.createElement('a');
+   readings.href='#data';
+   readings.textContent='ดูข้อมูลซ้อมแบบสด →';
+   $('#pilot-banner').append(readings);
+ }
+ $('#test-real').disabled=true;
+ $('#test-real').closest('label').hidden=true;
+ if(!hillside)$('header nav a[href="#data"]').href='./#data';
+}
+function toast(s){$('#toast').textContent=t(s);$('#toast').style.display='block';clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#toast').style.display='none',5000);}
+window.addEventListener('filedlink-notice',event=>{if(typeof event.detail==='string')toast(event.detail);});
+function checkpoint(){undo.push(JSON.stringify(state));if(undo.length>30)undo.shift();}
+function save(){
+ if(pilot){$('#save-status').textContent='การแก้ตัวอย่างมีผลเฉพาะหน้านี้';return;}
+ try{
+  localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;savedPlan=true;
+  $('#save-status').textContent='บันทึกในเครื่องนี้แล้ว · '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+ }catch{
+  storageOK=false;
+  $('#save-status').textContent='บันทึกในเครื่องไม่ได้ กรุณาเก็บไฟล์แผน';
+ }
+}
+function update(){mapPreview=null;syncMapPreview();closePinMenu();save();renderUI();renderMap();window.dispatchEvent(new Event('plan-updated'));$('#candidates').innerHTML='<p class="helper">แผนเปลี่ยนแล้ว กดเปรียบเทียบเพื่อดูคำแนะนำล่าสุด</p>';}
+function item(){return [state.gateway,...state.nodes,...state.obstacles,...(state.trees??[]),...(state.receiverSites??[])].find(n=>n.id===selected);}
+function node(){return state.nodes.find(n=>n.id===linkId)||state.nodes[0];}
+function setTool(kind){
+ floodMap?.leaveInspection();obstacleMap?.leave();forest3D?.leaveInspection();closePinMenu();tool=kind;
+ document.body.dataset.mapTool=kind;draw=[];refreshGeometry();
+ $$('[data-tool]').forEach(b=>{b.classList.toggle('active',b.dataset.tool===kind);b.setAttribute('aria-pressed',String(b.dataset.tool===kind))});
+ $('#finish-boundary').hidden=!['boundary','no-go'].includes(kind);
+ $('#finish-boundary').textContent=kind==='no-go'?t('บันทึกเขตห้ามติดตั้ง'):t('วาดขอบสวนเสร็จแล้ว ✓');
+ const help={field:'คลิกตำแหน่งสวนบนแผนที่ แล้วกดยืนยันเริ่มสวนตรงนี้',inspect:'กดแผนที่เพื่อดูคะแนนหรือเพิ่มเซนเซอร์ กดหมุดเพื่อแก้ไขหรือลบ',gateway:'กดตำแหน่งในสวนเพื่อวางตัวรับหลัก ความสูงจะคงค่าเดิม',node:'กดภายในขอบสวนเพื่อเพิ่มจุดวัดใหม่',obstacle:'กดเพิ่มสิ่งกีดขวาง แล้วแก้ความกว้างและความสูงให้ตรงของจริง',tree:'คลิกแผนที่เพื่อเพิ่มต้นไม้ แล้วปรับขนาดพุ่มให้ตรงที่สำรวจ',boundary:'กดอย่างน้อย 3 มุมรอบสวน อย่าให้เส้นไขว้กัน แล้วกดบันทึกขอบสวน','no-go':'วาดอย่างน้อย 3 มุมรอบเขตห้ามติดตั้ง แล้วกดบันทึกพื้นที่',site:'คลิกตำแหน่งที่อาจติดตั้งตัวรับ จากนั้นกรอกไฟ อินเทอร์เน็ต และทางเข้า',target:'คลิกตำแหน่งหัววัดที่ต้องการ แล้วตรวจว่าสายถึง',move:'เลือกอุปกรณ์จากรายการ แล้วกดตำแหน่งใหม่'};
+ $('#tool-help').textContent=t(help[kind]||'');
+}
+function setLinkFocus(id){
+  if(id!==linkId){mapPreview=null;syncMapPreview();}
+  linkId=id;
+}
+function select(id){closePinMenu();selected=id;if(state.nodes.some(n=>n.id===id))setLinkFocus(id);renderUI();refreshGeometry();}
+function renderUI(){
+ const n=item()||state.gateway;
+ selected=n.id;
+ $('#undo').disabled=$('#map-undo').disabled=!undo.length;
+ $('#mode-label').textContent=state.mode==='demo'?'พื้นที่จำลอง':'ตำแหน่งอุปกรณ์ในแผน';
+ $('#terrain-mode').value=state.mode;
+ $('#node-list').innerHTML=[state.gateway,...state.nodes,...state.obstacles,...(state.trees??[]),...(state.receiverSites??[])].map(o=>
+  `<button class="node-list-item ${o.id===selected?'active':''} ${o===state.gateway?'gateway':state.obstacles.includes(o)?'obstacle':state.receiverSites?.includes(o)?'site':''}" data-id="${esc(o.id)}"><i></i>${esc(o.name)}${state.trees?.includes(o)?`<small>${esc(o.id)} · ${o.lat.toFixed(5)}, ${o.lon.toFixed(5)}</small>`:''}</button>`).join('');
+ $$('[data-id]').forEach(b=>b.onclick=()=>{select(b.dataset.id);if(state.trees?.some(tree=>tree.id===b.dataset.id)||state.receiverSites?.some(site=>site.id===b.dataset.id))document.body.classList.add('inspector-open');});
+ $('#selection-title').textContent=n.name;
+ $('#item-name').value=n.name;
+ $('#item-lat').value=n.lat.toFixed(6);
+ $('#item-lon').value=n.lon.toFixed(6);
+ $('#item-height').value=n.height;
+ const obstacle=state.obstacles.includes(n);
+ $('#obstacle-fields').hidden=!obstacle;
+ if(obstacle){$('#item-category').value=n.category;$('#item-width').value=n.width;}
+ $('#delete-item').disabled=n===state.gateway;
+ radioPanel?.render();orchardPanel?.render();placementPanel?.render();
+ const options=state.nodes.map(sensor=>`<option value="${esc(sensor.id)}">${esc(sensor.name)}</option>`).join('');
+ $('#link-select').innerHTML=options;
+ if(node()){linkId=node().id;$('#link-select').value=linkId;}
+ const testNode=$('#test-node'),testSelection=testNode.value;
+ testNode.innerHTML=options;
+ if(state.nodes.some(sensor=>sensor.id===testSelection))testNode.value=testSelection;
+ renderProfile();renderTests();renderChoice();renderAdvisor();
+ $('.fl-overview h2').textContent=pilot?'แผนสวนตัวอย่าง':savedPlan?'แผนของคุณตอนนี้':'แผนเริ่มต้น';
+ $('#overview-stats').innerHTML=`<div><b>${state.nodes.length} จุดวัด</b><span>ตำแหน่งในแผน</span></div><div><b>${state.obstacles.length} สิ่งกีดขวาง</b><span>เพิ่มโดยผู้ใช้</span></div><div><b>${state.tests.length} ผลทดสอบ</b><span>${pilot?'ผลซ้อมสำหรับตัวอย่าง':'บันทึกในเครื่องนี้'}</span></div>`;
+}
+function renderProfile(){
+  const n=node();
+  const plan=analyzedPlan();
+  if(!n){$('#profile').textContent=t('เพิ่มจุดวัดเพื่อเปรียบเทียบสัญญาณ');$('#link-summary').textContent='';return;}
+  const a=analyze(plan.gateway,n,plan);
+  if(a.invalid){$('#profile').textContent=a.reason;$('#link-summary').textContent='';return;}
+  const known=a.terrainStatus==='ready';
+  const number=(value,unit)=>Number.isFinite(value)?value.toFixed(1)+' '+unit:'—';
+  const label=(th,en)=>language==='en'?en:th;
+  $('#link-summary').innerHTML=`
+    <div class="link-stat">${label('ระยะห่าง','Distance')}<b>${a.d.toFixed(0)} m</b></div>
+    <div class="link-stat">${label('กำลังรับหลังสิ่งบัง','Modeled receive power')}<b>${known?number(a.modeledRx,'dBm'):'—'}</b></div>
+    <div class="link-stat">${label('กำลังรับเผื่อหลังสิ่งบัง','Reserve after diffraction')}<b>${known?number(a.modeledMargin,'dB'):'—'}</b></div>`;
+  if(!known){
+    $('#profile').textContent=label('กำลังรอข้อมูลระดับพื้นที่ที่ครบตามแนว','Waiting for complete elevation data along this path.');
+    $('#analysis-note').textContent=label('ใช้ข้อมูลระดับเดียวกับหน้าเช็กสัญญาณ','Uses the same elevation source as Check signal.');
+    return;
+  }
+  const min=Math.min(...a.samples.map(p=>Math.min(p.terrain,p.los-.6*p.r)))-3;
+  const max=Math.max(...a.samples.map(p=>Math.max(p.top,p.los+.6*p.r)))+5;
+  const x=t=>40+t*560,y=z=>155-(z-min)/(max-min)*130;
+  const path=(key,mul=0)=>a.samples.map((p,i)=>`${i?'L':'M'}${x(p.t).toFixed(1)},${y(p[key]+mul*p.r).toFixed(1)}`).join(' ');
+  const band=path('los',.6)+' '+[...a.samples].reverse().map(p=>`L${x(p.t)},${y(p.los-.6*p.r)}`).join(' ')+'Z';
+  $('#profile').innerHTML=`<svg viewBox="0 0 620 190" role="img" aria-label="${esc(label('กราฟระดับพื้นที่และแนวสัญญาณ','Elevation and signal profile'))}">
+    <path d="${band}" fill="#82c9f2" opacity=".45"/>
+    <path d="${path('terrain')}L600,155L40,155Z" fill="#dcebd9" stroke="#477958"/>
+    <path d="${path('top')}" fill="none" stroke="#a47835" stroke-width="2"/>
+    <path d="${path('los')}" fill="none" stroke="#5c4295" stroke-width="2"/>
+    <text x="40" y="178" font-size="12">${label('ตัวรับ','Receiver')}</text>
+    <text x="480" y="178" font-size="12">${a.d.toFixed(0)} m</text></svg>`;
+  $('#analysis-note').textContent=a.radioState==='ready'
+    ?label('ค่าประเมินจาก GEM‑15 และค่าตั้งต้นอุปกรณ์ ยืนยันด้วยการรับส่งจริง','Estimate from GEM‑15 and configured radio assumptions. Verify with a field test.')
+    :label('ต้องใส่ความไวรับที่ตรงกับโหมดและ rate ก่อนให้คะแนน','Enter sensitivity evidence for this mode and rate before scoring.');
+}
+function renderTests(){
+  const plan=analyzedPlan(),label=(th,en)=>language==='en'?en:th;
+  const number=value=>Number.isFinite(value)?value.toFixed(1):'—';
+  $('#test-count').textContent=String(state.tests.length).padStart(2,'0');
+  $('#test-results').innerHTML=state.tests.length?[...state.tests].reverse().map(test=>{
+    const n=plan.nodes.find(item=>item.id===test.nodeId);
+    const current=Boolean(n&&matchingSetup(test,plan,n));
+    const prediction=test.prediction;
+    return `<article class="test-record">
+      <small>${test.real?label('ผลจริงที่กรอกเอง','Manual field measurement'):label('ผลซ้อม','Practice result')} · ${esc(new Date(test.time).toLocaleString())}</small>
+      <h3>${esc(test.nodeName)}</h3>
+      <p class="test-pdr">${(100*test.received/test.sent).toFixed(1)}% · ${test.received}/${test.sent}</p>
+      <p>RSSI ${number(test.rssi)} dBm · SNR ${number(test.snr)} dB</p>
+      <p>${label('กำลังรับพื้นที่โล่ง','Free-space receive power')}: ${number(prediction?.freeSpaceRxDbm??test.predictedRx)} dBm</p>
+      <p>${label('กำลังรับหลัง diffraction','Receive power after diffraction')}: ${number(prediction?.modeledRxDbm)} dBm</p>
+      <p>${label('กำลังรับเผื่อ','Receive reserve')}: ${number(prediction?.reserveDb)} dB</p>
+      <p>${current?label('ตรงกับแผนและข้อมูลพื้นที่ปัจจุบัน','Matches the current plan and terrain'):
+        label('เก็บเป็นประวัติ · ตรวจตำแหน่ง ค่าตั้งต้น และรุ่นข้อมูลก่อนอ้างอิง','Historical record · review settings and data version before reuse')}</p>
+      <small>${esc(test.snapshot?.context?.modelVersion??label('ข้อมูลรุ่นเดิม','Legacy record'))}</small>
+      <p>${esc(test.notes||'')}</p></article>`;
+  }).join(''):`<div class="empty-state">${label('ยังไม่มีผลทดสอบ','No test records yet.')}</div>`;
+}
+const MAP_STYLES={
+  clean:'https://tiles.openfreemap.org/styles/dark',
+  original:'https://tiles.openfreemap.org/styles/liberty',
+};
+const OBSTACLE_3D='field-obstacles-3d';
+const BUILDING_3D='basemap-buildings-3d';
+let view3D=terrainPilot&&new URLSearchParams(location.search).get('view')==='3d';
+let nativeBuildingLayers=[];
+let applyPlannerLabels=()=>{};
+const lngLat=p=>[p.lon,p.lat];
+function localizeMap(map){
+  const fields=map.getStyle().layers.flatMap(layer=>{
+    const field=layer.layout?.['text-field'];
+    return layer.type==='symbol'&&Array.isArray(field)&&field[0]==='case'&&field[1]?.[1]==='name:nonlatin'?[{id:layer.id,field}]:[];
+  });
+  const english=['coalesce',['get','name_en'],['get','name:latin'],['case',['has','name:nonlatin'],'',['get','name']]];
+  return ()=>{
+    for(const {id,field} of fields)map.setLayoutProperty(id,'text-field',language==='en'?english:field);
+  };
+}
+function syncViewLayers(){
+  if(!viewer||!mapReady)return;
+  const setVisible=(id,visible)=>{
+    if(viewer.getLayer(id))viewer.setLayoutProperty(id,'visibility',visible?'visible':'none');
+  };
+  setVisible('field-obstacles',!view3D);
+  setVisible(OBSTACLE_3D,view3D);
+  setVisible('orchard-crowns',view3D);setVisible('orchard-trunks',view3D);
+  setVisible(BUILDING_3D,view3D);
+  nativeBuildingLayers.forEach(id=>setVisible(id,view3D));
+}
+function setupBuildingLayer(){
+  const style=viewer.getStyle();
+  nativeBuildingLayers=style.layers.filter(layer=>layer.type==='fill-extrusion'&&layer['source-layer']==='building').map(layer=>layer.id);
+  if(nativeBuildingLayers.length)return;
+  const building=style.layers.find(layer=>layer['source-layer']==='building'&&style.sources[layer.source]?.type==='vector');
+  if(!building)return;
+  const labels=style.layers.find(layer=>layer.type==='symbol')?.id;
+  viewer.addLayer({
+    id:BUILDING_3D,type:'fill-extrusion',source:building.source,'source-layer':'building',minzoom:15,
+    filter:['>', ['to-number',['get','render_height'],0],0],
+    paint:{
+      'fill-extrusion-height':['to-number',['get','render_height'],0],
+      'fill-extrusion-base':['to-number',['get','render_min_height'],0],
+      'fill-extrusion-color':$('#map-palette').value==='clean'?'#636680':'#afb3c9',
+      'fill-extrusion-opacity':.72,
+    },
+  },labels);
+}
+function setMapView(is3D,animate=true){
+  view3D=is3D;
+  $('#view-2d').setAttribute('aria-pressed',String(!is3D));
+  $('#view-3d').setAttribute('aria-pressed',String(is3D));
+  $('#map-3d-note').hidden=!is3D;
+  syncViewLayers();
+  forest3D?.setView(is3D);
+  if(!viewer)return;
+  if(is3D){
+    viewer.dragRotate.enable();
+    viewer.touchPitch.enable();
+    viewer.touchZoomRotate.enableRotation();
+  }else{
+    viewer.dragRotate.disable();
+    viewer.touchPitch.disable();
+    viewer.touchZoomRotate.disableRotation();
+  }
+  viewer.easeTo({pitch:is3D?52:0,bearing:is3D?-20:0,duration:animate?550:0});
+}
+function mapStyle(){
+  return $('#base-map').checked ? MAP_STYLES[$('#map-palette').value] : {
+    version:8,sources:{},layers:[{id:'empty',type:'background',paint:{'background-color':$('#map-palette').value==='clean'?'#171b2d':'#d8e7d6'}}],
+  };
+}
+function showMapError(){
+  $('#map-loading').hidden=true;
+  $('#map-failure').hidden=false;
+}
+function loadMapRenderer(){
+  if(window.maplibregl)return Promise.resolve(window.maplibregl);
+  scriptPromise??=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='./vendor/maplibre/dist/maplibre-gl.js';
+    script.onload=()=>resolve(window.maplibregl);
+    script.onerror=()=>{
+      script.remove();
+      scriptPromise=null;
+      reject(new Error('Map renderer could not load'));
+    };
+    document.head.append(script);
+  });
+  return scriptPromise;
+}
+async function startMap(){
+  if(viewer){viewer.resize();return;}
+  $('#map-loading').hidden=false;$('#map-failure').hidden=true;
+  try{
+    await loadMapRenderer();
+    if($('#planner').hidden||viewer)return;
+    const map=new window.maplibregl.Map({container:'map',style:mapStyle(),center:lngLat(state.gateway),zoom:15,
+      maxZoom:20,renderWorldCopies:false,attributionControl:{compact:true}});
+    viewer=map;
+    const timeout=setTimeout(()=>{if(viewer===map&&!mapReady)showMapError();},12000);
+    map.on('error',()=>{
+      if(!mapReady)$('#tile-status').textContent=t('โหลดแผนที่ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ต');
+    });
+    map.on('style.load',()=>{
+      clearTimeout(timeout);
+      if(viewer!==map)return;
+      mapReady=true;
+      $('#map-loading').hidden=true;$('#map-failure').hidden=true;$('#tile-status').textContent='';
+      applyPlannerLabels=localizeMap(map);
+      applyPlannerLabels();
+      setupBuildingLayer();renderMap();syncViewLayers();floodMap?.restore();obstacleMap?.restore();forest3D?.restore();
+    });
+    map.once('load',()=>{if(focusMapOnOpen)fitFocused();else fit();floodMap?.refresh();});
+    const resizeObserver=new ResizeObserver(()=>{if(!$('#planner').hidden)map.resize();});
+    resizeObserver.observe($('#map'));
+    map.once('remove',()=>resizeObserver.disconnect());
+    map.on('click',event=>clickMap(event.lngLat,event.originalEvent?.target,event.point));
+    map.on('dragstart',closePinMenu);
+    map.on('idle',renderSpotScore);
+    map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.setAttribute('aria-label','Map attribution');
+    map.doubleClickZoom.disable();
+    map.addControl(new window.maplibregl.ScaleControl({maxWidth:85,unit:'metric'}),'bottom-left');
+    setMapView(view3D,false);
+  }catch{scriptPromise=null;showMapError();toast('เปิดแผนที่ไม่ได้ แต่ยังแก้พิกัดและเก็บไฟล์แผนได้');}
+}
+function changeMapStyle(){
+  if(!viewer)return;
+  mapReady=false;
+  viewer.setStyle(mapStyle(),{diff:false});
+}
+function feature(type,coordinates,properties={}){
+  return {type:'Feature',geometry:{type,coordinates},properties};
+}
+function geometry(){
+  const features=[...orchardFeatures(state.trees),...placementFeatures(state)];
+  if(state.boundary.length>=3){
+    features.push(feature('Polygon',[[...state.boundary,state.boundary[0]].map(lngLat)],{kind:'boundary'}));
+  }
+  for(const o of state.obstacles){
+    const w=o.width/2;
+    const corners=[ll(-w,-w,o),ll(w,-w,o),ll(w,w,o),ll(-w,w,o)];
+    features.push(feature('Polygon',[[...corners,corners[0]].map(lngLat)],{kind:'obstacle',id:o.id,height:o.height}));
+  }
+  for(const n of state.nodes){
+    const result=linkOutcome(analyzedPlan(),n);
+    features.push(feature('LineString',[lngLat(state.gateway),lngLat(n)],{kind:'link',status:result.status,focused:n.id===linkId}));
+    if(mapPreview&&n.id===linkId){
+      features.push(feature('LineString',[lngLat(mapPreview),lngLat(n)],{kind:'preview-link'}));
+      features.push(feature('Point',lngLat(mapPreview),{kind:'preview-gateway'}));
+    }
+  }
+  for(const p of draw)features.push(feature('Point',lngLat(p),{kind:'draft'}));
+  return {type:'FeatureCollection',features};
+}
+function refreshGeometry(){
+  if(!viewer||!mapReady)return;
+  const data=geometry(),source=viewer.getSource('field-plan');
+  if(source){source.setData(data);return;}
+  const dark=$('#map-palette').value==='clean';
+  viewer.addSource('field-plan',{type:'geojson',data});
+  viewer.addLayer({id:'field-area',type:'fill',source:'field-plan',filter:['==',['get','kind'],'boundary'],paint:{'fill-color':dark?'#58e5b1':'#d5efc6','fill-opacity':dark ? .10 : .32}});
+  viewer.addLayer({id:'field-outline',type:'line',source:'field-plan',filter:['==',['get','kind'],'boundary'],paint:{'line-color':dark?'#6de8c1':'#537667','line-width':2,'line-opacity':.9,'line-dasharray':[2.5,2]}});
+  viewer.addLayer({id:'field-obstacles',type:'fill',source:'field-plan',filter:['==',['get','kind'],'obstacle'],paint:{'fill-color':'#ffab74','fill-opacity':.65,'fill-outline-color':'#352128'}});
+  viewer.addLayer({
+    id:OBSTACLE_3D,type:'fill-extrusion',source:'field-plan',filter:['==',['get','kind'],'obstacle'],
+    layout:{visibility:'none'},
+    paint:{'fill-extrusion-color':'#ffad81','fill-extrusion-height':['get','height'],'fill-extrusion-base':0,'fill-extrusion-opacity':.86},
+  });
+  viewer.addLayer({id:'orchard-footprints',type:'fill',source:'field-plan',filter:['==',['get','kind'],'tree-footprint'],paint:{'fill-color':'#4c9b6a','fill-opacity':.34,'fill-outline-color':'#306944'}});
+  viewer.addLayer({id:'placement-no-go',type:'fill',source:'field-plan',filter:['==',['get','kind'],'no-go-area'],paint:{'fill-color':'#df6670','fill-opacity':.35,'fill-outline-color':'#a22e40'}});
+  viewer.addLayer({id:'placement-no-go-outline',type:'line',source:'field-plan',filter:['==',['get','kind'],'no-go-area'],paint:{'line-color':'#a22e40','line-width':2,'line-dasharray':[2,1]}});
+  viewer.addLayer({id:'placement-sites',type:'circle',source:'field-plan',filter:['==',['get','kind'],'receiver-site'],paint:{'circle-radius':9,'circle-color':'#267aa5','circle-stroke-color':'#fff','circle-stroke-width':3}});
+  viewer.addLayer({id:'placement-target-zones',type:'fill',source:'field-plan',filter:['==',['get','kind'],'node-target-zone'],paint:{'fill-color':'#3b91bf','fill-opacity':.13,'fill-outline-color':'#25769f'}});
+  viewer.addLayer({id:'placement-target-lines',type:'line',source:'field-plan',filter:['==',['get','kind'],'node-target-line'],paint:{'line-color':'#25769f','line-width':2,'line-dasharray':[1,1]}});
+  viewer.addLayer({id:'placement-target-points',type:'circle',source:'field-plan',filter:['==',['get','kind'],'node-target'],paint:{'circle-radius':6,'circle-color':'#25769f','circle-stroke-color':'#fff','circle-stroke-width':2}});
+  viewer.addLayer({id:'orchard-trunks',type:'fill-extrusion',source:'field-plan',filter:['==',['get','kind'],'tree-trunk'],layout:{visibility:view3D?'visible':'none'},paint:{'fill-extrusion-color':'#927050','fill-extrusion-height':['get','height'],'fill-extrusion-base':['get','base'],'fill-extrusion-opacity':.95}});
+  viewer.addLayer({id:'orchard-crowns',type:'fill-extrusion',source:'field-plan',filter:['==',['get','kind'],'tree-crown'],layout:{visibility:view3D?'visible':'none'},paint:{'fill-extrusion-color':['case',['==',['get','source'],'surveyed'],'#367749','#6a9c67'],'fill-extrusion-height':['get','height'],'fill-extrusion-base':['get','base'],'fill-extrusion-opacity':.85}});
+  viewer.addLayer({id:'field-links',type:'line',source:'field-plan',filter:['==',['get','kind'],'link'],paint:{'line-color':['match',['get','status'],'trial',dark?'#78f3c2':'#6550a7','outside',dark?'#a5aac3':'#55647f','range',dark?'#a5aac3':'#55647f',dark?'#ff9a87':'#a64542'],'line-width':['case',['get','focused'],4,2.5],'line-dasharray':[2,2]}});
+  viewer.addLayer({id:'field-preview-line',type:'line',source:'field-plan',filter:['==',['get','kind'],'preview-link'],paint:{'line-color':dark?'#dfabff':'#953bbb','line-width':4,'line-dasharray':[1,1.5]}});
+  viewer.addLayer({id:'field-preview-receiver',type:'circle',source:'field-plan',filter:['==',['get','kind'],'preview-gateway'],paint:{'circle-radius':11,'circle-color':'#bc77f4','circle-stroke-width':3,'circle-stroke-color':'#fff'}});
+  viewer.addLayer({id:'field-drawing',type:'circle',source:'field-plan',filter:['==',['get','kind'],'draft'],paint:{'circle-radius':5,'circle-color':'#ffdf90','circle-stroke-width':1,'circle-stroke-color':'#232538'}});
+}
+function renderMap(){
+  if(!viewer)return;
+  refreshGeometry();
+  markers.splice(0).forEach(marker=>marker.remove());
+  for(const [index,n] of [state.gateway,...state.nodes].entries()){
+    const button=document.createElement('button');
+    button.type='button';button.className='hud-pin '+(index?'hud-pin-node':'hud-pin-receiver');
+    button.classList.toggle('selected',n.id===selected);
+    button.textContent=index?String(index):'⌂';
+    button.title=t(n.name);button.setAttribute('aria-label',t(n.name));
+    const marker=new window.maplibregl.Marker({element:button,anchor:'center',draggable:true}).setLngLat(lngLat(n)).addTo(viewer);
+    markers.push(marker);
+    let draggedAt=0;
+    button.addEventListener('click',event=>{
+      event.stopPropagation();
+      if(Date.now()-draggedAt<350)return;
+      if(floodMap?.isInspecting()){floodMap.inspect(n);return;}
+      if(tool!=='inspect'){clickMap(n);return;}
+      select(n.id);showPinMenu(item(),true);
+    });
+    marker.on('dragstart',()=>closePinMenu());
+    marker.on('dragend',()=>{
+      draggedAt=Date.now();
+      const {lat,lng:lon}=marker.getLngLat(),p={lat,lon};
+      if(tool!=='inspect'||floodMap?.isInspecting()||!inside(p,state.boundary)||n===state.gateway&&insideNoGo(p,state.noGoAreas)){
+        marker.setLngLat(lngLat(n));
+        return;
+      }
+      checkpoint();Object.assign(n,p);if(n===state.gateway)delete n.siteId;selected=n.id;update();
+      toast('ย้ายหมุดแล้ว • กดย้อนกลับได้หากวางผิด');
+    });
+  }
+}
+function fit(){
+  if(!viewer)return;
+  const points=[...state.boundary,state.gateway,...state.nodes,...(state.receiverSites??[]),...(state.nodes??[]).map(n=>n.target).filter(Boolean)];
+  const bounds=new window.maplibregl.LngLatBounds();
+  points.forEach(p=>bounds.extend(lngLat(p)));
+  viewer.fitBounds(bounds,{padding:55,maxZoom:17,pitch:viewer.getPitch(),bearing:viewer.getBearing(),duration:0});
+}
+function syncMapPreview(){
+  $('#map-preview-status').hidden=!mapPreview;
+}
+function fitFocused(){
+  if(!viewer)return;
+  focusMapOnOpen=false;
+  const n=state.nodes.find(node=>node.id===linkId);
+  if(!n)return fit();
+  const bounds=new window.maplibregl.LngLatBounds();
+  [state.gateway,n,...(mapPreview?[mapPreview]:[])].forEach(p=>bounds.extend(lngLat(p)));
+  viewer.fitBounds(bounds,{padding:58,maxZoom:18,pitch:viewer.getPitch(),bearing:viewer.getBearing(),duration:0});
+}
+function showAdviceOnMap(id,preview=null){
+  linkId=id;selected=id;mapPreview=preview;focusMapOnOpen=true;
+  syncMapPreview();renderUI();
+  location.hash='planner';
+}
+$('#map-preview-close').onclick=()=>{mapPreview=null;syncMapPreview();refreshGeometry();};
+function clickMap(coords,target,point){
+  if(target?.closest?.('.hud-pin'))return;
+  const p={lat:coords.lat,lon:coords.lng??coords.lon};
+  if(floodMap?.isInspecting()){floodMap.inspect(p);return;}
+  if(obstacleMap?.inspect(p))return;
+
+  if(tool==='inspect'&&mapReady&&coords.lng!==undefined){
+    const obstacle=viewer.queryRenderedFeatures(point??viewer.project([p.lon,p.lat]),{layers:[view3D?OBSTACLE_3D:'field-obstacles',view3D?'orchard-crowns':'orchard-footprints',...(view3D?['orchard-trunks']:[]),'placement-sites','placement-target-points']})[0];
+    if(obstacle){select(obstacle.properties.id);showPinMenu(item(),true);return;}
+  }
+  if(tool==='inspect'&&forest3D?.inspect(p))return;
+  $('#coordinate-readout').textContent=`${p.lat.toFixed(6)}°, ${p.lon.toFixed(6)}°`;
+  if(tool==='inspect'||tool==='field'){showPinMenu(p,false);return;}
+  if(tool==='target'){
+    const targetNode=state.nodes.find(item=>item.id===targetPickNodeId);
+    if(!targetNode||!inside(p,state.boundary))return toast(t('เลือกจุดวัดภายในขอบสวน'));
+    checkpoint();targetNode.target=p;selected=targetNode.id;setTool('inspect');update();document.body.classList.add('inspector-open');
+    return toast(t('บันทึกจุดเป้าหมายแล้ว ตรวจระยะสายได้ในรายละเอียดจุดวัด'));
+  }
+  if(tool==='boundary'||tool==='no-go'){
+    if(draw.length>=100)return toast('วาดขอบสวนได้สูงสุด 100 มุม');
+    draw.push(p);refreshGeometry();$('#tool-help').textContent=`${draw.length} มุมแล้ว วาดอย่างน้อย 3 มุมแล้วกดบันทึกพื้นที่ กดย้อนกลับเพื่อยกเลิก`;return;
+  }
+  placePin(p,tool);
+}
+function placePin(p,kind){
+if(kind==='tree'){
+  if(!inside(p,state.boundary))return toast(t('วางต้นไม้ภายในขอบสวนก่อน'));
+  if((state.trees?.length??0)>=300)return toast(t('ต้นไม้ครบจำนวนที่รองรับแล้ว'));
+  checkpoint();
+  const tree=newTree(p,'tree-'+crypto.randomUUID());tree.name='Tree '+String((state.trees?.length??0)+1).padStart(2,'0');
+  state.trees=[...(state.trees??[]),tree];selected=tree.id;update();setTool('inspect');
+  document.body.classList.add('inspector-open');return;
+}
+const tool=kind;if(!inside(p,state.boundary))return toast('วางอุปกรณ์ในขอบสวนก่อน หากเป็นสวนใหม่ให้วาดขอบสวนใหม่');if(tool==='gateway'&&insideNoGo(p,state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));if((tool==='node'&&state.nodes.length>=30)||(tool==='obstacle'&&state.obstacles.length>=40)||(tool==='site'&&state.receiverSites.length>=50))return toast('แผนนี้มีจุดครบจำนวนที่รองรับแล้ว เก็บไฟล์ก่อนเริ่มแผนใหม่');checkpoint();if(tool==='gateway'){Object.assign(state.gateway,p);delete state.gateway.siteId;selected=state.gateway.id;}else if(tool==='node'){const n={id:'node-'+Date.now(),name:'จุดวัด '+String(state.nodes.length+1).padStart(2,'0'),...p,height:2,target:null,targetZoneRadiusM:20,maxCableLengthM:10};state.nodes.push(n);selected=linkId=n.id;}else if(tool==='obstacle'){const o={id:'obstacle-'+Date.now(),name:'สิ่งกีดขวาง',...p,height:5,width:30,category:'building'};state.obstacles.push(o);selected=o.id;}else if(tool==='site'){const site={id:'site-'+crypto.randomUUID(),name:'Receiver site '+String(state.receiverSites.length+1).padStart(2,'0'),...p,height:state.gateway.height,power:'unknown',backhaul:'unknown',access:'unknown',mastLimitM:6};state.receiverSites.push(site);selected=site.id;}else if(tool==='move'){const moved=item();if(moved===state.gateway&&insideNoGo(p,state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));Object.assign(moved,p);if(moved===state.gateway)delete state.gateway.siteId;else if(state.receiverSites.includes(moved)&&state.gateway.siteId===moved.id)Object.assign(state.gateway,{lat:moved.lat,lon:moved.lon,height:moved.height});}update();setTool('inspect');toast('ปักหมุดแล้ว กดหมุดเพื่อแก้ไข หรือลากเพื่อย้าย');}
+const pageTitles={
+ home:['ภาพรวม','Overview'],planner:['แผนที่สวน','Field map'],data:['ข้อมูลเซนเซอร์','Sensor readings'],
+ advisor:['เช็กสัญญาณ','Check signal'],guide:['วิธีใช้','Guide'],validation:['ผลทดสอบ','Field tests'],
+ recommendations:['เปรียบเทียบตำแหน่ง','Placement comparison'],
+};
+
+function setPageTitle(){
+ const names=pageTitles[currentPage]??pageTitles.home;
+ document.title=`${names[language==='en'?1:0]} · FiledLink`;
+}
+
+function focusPage(page){
+ const heading=document.querySelector(`#${page} h1`)??document.getElementById(page);
+ heading.tabIndex=-1;
+ heading.focus({preventScroll:true});
+}
+
+function initializeTestTime(reset=false){
+ const time=$('#test-time');
+ if(!reset&&time.value)return;
+ const now=new Date();
+ time.value=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
+function route(event){
+ closePinMenu();
+ const hash=location.hash.slice(1)||'home';
+ const page=Object.hasOwn(pageTitles,hash)?hash:hash.startsWith('guide-')?'guide':'home';
+ const changed=page!==currentPage;
+ currentPage=page;
+ document.body.classList.toggle('map-workspace',page==='planner');
+ $$('.page').forEach(element=>element.hidden=element.id!==page);
+ $$('.header a[href]').forEach(link=>{
+  const active=link.hash==='#'+page;
+  if(active)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
+  if(link.closest('nav'))link.classList.toggle('active',active);
+ });
+ setPageTitle();
+ if(!hash.startsWith('guide-'))window.scrollTo(0,0);
+ if(page==='planner'){
+  startMap();renderMap();
+  if(focusMapOnOpen&&mapReady)requestAnimationFrame(fitFocused);
+ }
+ if(page==='advisor')renderAdvisor();
+ if(page==='validation'){renderTests();initializeTestTime();}
+ if(hash.startsWith('guide-')){
+  requestAnimationFrame(()=>document.getElementById(hash)?.scrollIntoView());
+ }else if(event&&changed)requestAnimationFrame(()=>focusPage(page));
+}
+
+$('.skip').addEventListener('click',event=>{
+ event.preventDefault();
+ focusPage(currentPage??'home');
+ document.getElementById(currentPage??'home').scrollIntoView({block:'start'});
+});
+document.addEventListener('filedlink-languagechange',setPageTitle);
+function download(name,data,type){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+$$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#link-select').onchange=e=>{linkId=e.target.value;renderProfile();};$('#item-form').onsubmit=e=>{e.preventDefault();const n=item();const lat=Number($('#item-lat').value),lon=Number($('#item-lon').value),height=Number($('#item-height').value);const name=$('#item-name').value.trim();if(!name)return toast('กรุณาตั้งชื่อจุดนี้');if(n===state.gateway&&insideNoGo({lat,lon},state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));checkpoint();Object.assign(n,{lat,lon,height,name});if(state.obstacles.includes(n))Object.assign(n,{width:Number($('#item-width').value),category:$('#item-category').value});if(state.trees?.some(tree=>tree.id===n.id))Object.assign(n,orchardPanel.readFields());if(state.nodes.some(node=>node.id===n.id)||state.receiverSites.some(site=>site.id===n.id))Object.assign(n,placementPanel.readFields(n));if(state.receiverSites.includes(n)&&state.gateway.siteId===n.id)Object.assign(state.gateway,{lat:n.lat,lon:n.lon,height:n.height});try{validate(state);}catch(err){state=JSON.parse(undo.pop());return toast(err.message);}if(!inside(n,state.boundary))toast('จุดนี้อยู่นอกสวน กรุณาปรับขอบสวนหรือย้ายจุด');update();};
+function deleteSelectedPin(){
+  const target=item();
+  if(!target||target===state.gateway)return;
+  checkpoint();
+  state.nodes=state.nodes.filter(n=>n.id!==target.id);
+  state.obstacles=state.obstacles.filter(o=>o.id!==target.id);
+  state.trees=(state.trees??[]).filter(tree=>tree.id!==target.id);
+  state.receiverSites=(state.receiverSites??[]).filter(site=>site.id!==target.id);
+  if(state.gateway.siteId===target.id)delete state.gateway.siteId;
+  selected=state.gateway.id;
+  update();
+  toast('ลบหมุดแล้ว · กด Undo เพื่อคืนหมุด');
+}
+$('#delete-item').onclick=deleteSelectedPin;
+$('#undo').onclick=()=>{if(['boundary','no-go'].includes(tool)&&draw.length){draw=[];renderMap();return toast('ยกเลิกการวาดแล้ว');}if(!undo.length)return;state=JSON.parse(undo.pop());selected=state.gateway.id;update();};
+$('#finish-boundary').onclick=function(){
+  try{validateBoundary(draw);}catch(error){toast(error.message);return;}
+  const isNoGo=tool==='no-go';
+  checkpoint();
+  if(isNoGo){
+    const area={id:'no-go-'+crypto.randomUUID(),name:'No-go area '+String(state.noGoAreas.length+1).padStart(2,'0'),polygon:structuredClone(draw)};
+    state.noGoAreas.push(area);
+  }else state.boundary=structuredClone(draw);
+  setTool('inspect');
+  update();
+  toast(isNoGo?'บันทึกเขตห้ามติดตั้งแล้ว':'บันทึกขอบสวนแล้ว ตรวจให้อุปกรณ์ทั้งหมดอยู่ในสวน');
+};
+$('#terrain-mode').onchange=e=>{checkpoint();state.mode=e.target.value;update();};$('#base-map').onchange=changeMapStyle;
+$('#fly').onclick=()=>{
+  const lat=Number($('#fly-lat').value),lon=Number($('#fly-lon').value);
+  if(!Number.isFinite(lat)||Math.abs(lat)>85||!Number.isFinite(lon)||Math.abs(lon)>180)return toast('กรุณากรอกพิกัดให้ถูกต้อง');
+  if(!viewer)return toast('รอแผนที่โหลดสักครู่ แล้วลองอีกครั้ง');
+  viewer.flyTo({center:[lon,lat],zoom:15,duration:900});
+};
+$('#home-view').onclick=fit;
+$('#view-2d').onclick=()=>setMapView(false);
+$('#view-3d').onclick=()=>setMapView(true);
+$('#retry-map').onclick=()=>{markers.splice(0).forEach(m=>m.remove());viewer?.remove();viewer=null;mapReady=false;startMap();};
+function renderChoice(){
+const c=currentChoice(analyzedPlan()),box=$('#chosen-plan');
+box.innerHTML=c?`<span class="section-label">แผนที่เลือกไว้</span><h3>ตัวเลือก ${c.rank}</h3><p>${state.gateway.lat.toFixed(6)}, ${state.gateway.lon.toFixed(6)} · ${state.gateway.height} m</p><p>ผลทดสอบถัดไปจะอ้างอิงแผนนี้ พร้อมตำแหน่งอุปกรณ์และค่าตั้งต้น</p><a href="#planner">ดูตำแหน่งบนแผนที่ →</a>`:`<p>${state.choice?'แผนเปลี่ยนจากจุดที่เคยเลือก กรุณาเปรียบเทียบใหม่ก่อนอ้างอิงคำแนะนำ':'ยังไม่ได้เลือกจุดแนะนำ สามารถบันทึกผลทดสอบจากตำแหน่งปัจจุบันได้'}</p>`;
+}
+function candidateSiteAdvice(candidate){
+ if(candidate.siteReadiness==='ready')return language==='en'?'Power, internet and access are recorded':'ไฟ อินเทอร์เน็ต และทางเข้าถูกบันทึกแล้ว';
+ if(candidate.siteReadiness==='review')return language==='en'?'Check power, internet, access and mast height on site':'จุดนี้ยังต้องตรวจไฟ อินเทอร์เน็ต ทางเข้า และความสูงเสาหน้างาน';
+ return language==='en'?'Grid-only map candidate. Survey site access and utilities before installing.':'จุดนี้มาจากตารางบนแผนที่ ต้องสำรวจไฟ อินเทอร์เน็ต และทางเข้าก่อนติดตั้ง';
+}
+$('#recommend').onclick=()=>{
+const L=(th,en)=>language==='en'?en:th;
+const plan=analyzedPlan();
+if(plan.terrain.status!=='ready'){
+  $('#candidates').textContent=language==='en'?'Complete elevation data is needed before comparing locations. Open Check signal to review the data status.':'ต้องมีข้อมูลระดับพื้นที่ครบก่อนเปรียบเทียบตำแหน่ง เปิดหน้าเช็กสัญญาณเพื่อดูสถานะข้อมูล';
+  return;
+}
+if(radioStatus(plan.radio)!=='ready'){
+  $('#candidates').textContent=language==='en'?'Enter the receiver sensitivity for the selected radio mode in Device settings.':'ระบุความไวรับของโหมดที่เลือกในค่าตั้งอุปกรณ์ก่อน';
+  return;
+}
+const best=compareSites(plan);
+const targetBlocked=plan.nodes.some(sensor=>nodeTargetStatus(sensor,plan).status==='blocked');
+const noCandidateReason=targetBlocked
+  ?(language==='en'?'A sensor target is outside its allowed zone or cable limit. Fix that node in the field map first.':'มีจุดวัดที่เกินเขตเป้าหมายหรือความยาวสายที่กำหนด ให้แก้ Node นั้นบนแผนที่ก่อน')
+  :plan.receiverSites.length
+    ?(language==='en'?'No surveyed receiver site meets the recorded power, internet, access, mast-height and restricted-area checks. Add or edit a site in the map.':'จุดติดตั้งที่สำรวจไว้ยังไม่ผ่านเงื่อนไขไฟ อินเทอร์เน็ต ทางเข้าหรือความสูงเสา ลองเพิ่มหรือแก้จุดในแผนที่')
+    :(language==='en'?'No candidate remains. Check the field boundary, receiver position, restricted areas and sensor distances.':'ยังไม่มีจุดที่เหมาะ ตรวจขอบสวน ตำแหน่งตัวรับ เขตห้ามติดตั้ง และระยะจุดวัด');
+$('#candidates').innerHTML=best.length?`<div class="comparison-heading"><div><span class="section-label">${L('เปรียบเทียบจากแผนของคุณ','Compared with your field plan')}</span><h2>${L('สามจุดเริ่มต้นที่ควรไปสำรวจ','Three receiver sites to inspect')}</h2></div><span class="evidence-badge">${L('ค่าประเมิน • ยังไม่ใช่ผลวัดจริง','Estimated · not a field measurement')}</span></div><p class="helper">${state.receiverSites.length?L('เปรียบเทียบเฉพาะจุดที่คุณปักไว้ ตัดเขตห้ามติดตั้งและจุดที่ไม่มีไฟ/อินเทอร์เน็ต/ทางเข้าออก','Only your pinned sites are compared. Restricted areas and sites without power, internet or access are excluded.'):L('เรียงจุดบนตารางแผนที่ไม่เกิน 25 จุด โดยตัดเขตห้ามติดตั้งออก ใช้ความสูงเสาเดิม และยังต้องสำรวจไฟ อินเทอร์เน็ต และทางเข้าหน้างาน','Up to 25 grid points are ranked with restricted areas excluded. The current mast height is used; survey power, internet and access before installation.')}</p><div class="candidate-grid">`+best.map((c,i)=>`<article class="comparison-card"><div class="candidate-number">0${i+1}</div><h3>${esc(t(c.name||L(`ตัวเลือก ${i+1}`,`Option ${i+1}`)))}</h3><p class="coordinate-label">${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}</p><div class="comparison-metric"><b>${c.clear}/${state.nodes.length}</b><span>${L('แนวที่ผ่านเกณฑ์ในแบบจำลอง','Links meeting the model screen')}</span></div><div class="comparison-metric"><b>${c.mean.toFixed(0)} m</b><span>${L('ระยะเฉลี่ยถึงจุดวัด','Average distance to sensors')}</span></div><p class="candidate-reason">${candidateSiteAdvice(c)}</p><details><summary>${L('ดูเหตุผลทีละจุดวัด','Review each sensor link')}</summary>${c.links.map(l=>`<div class="candidate-link"><strong>${esc(t(l.name))}</strong><span>${l.d.toFixed(0)} m · ${l.clear&&l.modeledMargin>=0&&l.canopyUsable?L('ผ่านเกณฑ์ในแบบจำลอง','meets the model screen'):L('ควรตรวจหน้างาน','needs a field check')}</span></div>`).join('')}</details><button class="button" data-candidate="${i}">${L('เลือกจุดนี้และดูบนแผนที่ ↗','Use this site and show it on the map ↗')}</button></article>`).join('')+'</div>':`<p class="paper">${esc(noCandidateReason)}</p>`;
+$$('[data-candidate]').forEach(btn=>btn.onclick=()=>{const rank=+btn.dataset.candidate+1,c=best[rank-1];checkpoint();Object.assign(state.gateway,{lat:c.lat,lon:c.lon,height:c.height??state.gateway.height});if(c.siteId)state.gateway.siteId=c.siteId;else delete state.gateway.siteId;state.choice={rank,key:planKey(analyzedPlan()),selectedAt:new Date().toISOString()};selected=state.gateway.id;update();location.hash='planner';fit();toast(L('เลือกแผนแล้ว ตรวจข้อจำกัดที่เหลือและบันทึกผลทดสอบจริง','Site selected. Review remaining constraints and record a real field test'));});
+};
+$('#export').onclick=()=>download('field-atlas-plan.json',JSON.stringify(state,null,2),'application/json');$('#import').onclick=()=>$('#import-file').click();$('#import-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2000000)throw Error('ไฟล์แผนต้องเล็กกว่า 2 MB');const data=validate(JSON.parse(await f.text()));checkpoint();state=data;state.mode='flat';selected=state.gateway.id;update();fit();toast('เปิดไฟล์แผนแล้ว');}catch(err){toast('เปิดไฟล์ไม่ได้: '+err.message);}finally{e.target.value='';}};
+const resetDialog=$('#map-reset-dialog');
+$('#reset-plan').onclick=()=>{
+  closePinMenu();
+  $('#map-clear-nodes').disabled=!state.nodes.length;
+  resetDialog.showModal();
+};
+$('#map-reset-close').onclick=()=>resetDialog.close();
+$('#map-clear-nodes').onclick=()=>{
+  if(!state.nodes.length)return;
+  checkpoint();
+  state.nodes=[];
+  state.choice=null;
+  selected=state.gateway.id;
+  setTool('inspect');
+  resetDialog.close();
+  update();
+  toast('ล้างเซนเซอร์แล้ว · กด Undo เพื่อคืนแผน');
+};
+$('#map-load-example').onclick=()=>{
+  checkpoint();
+  const tests=state.tests;
+ state=normalizeExampleNames(pilot?structuredClone(pilot.original):example());
+  state.mode='flat';
+  state.tests=tests;
+  selected=state.gateway.id;
+  linkId=state.nodes[0].id;
+  setTool('inspect');
+  resetDialog.close();
+  update();
+  fit();
+  toast('โหลดแผนตัวอย่างแล้ว · กด Undo เพื่อคืนแผน');
+};
+function renderMapReview(){
+  const count=state.nodes.length;
+  $('#map-review-count').textContent=language==='en'
+    ? (count===1?'1 sensor placed':count?count+' sensors placed':'Add a sensor to check its signal path')
+    : (count?'วางเซนเซอร์แล้ว '+count+' จุด':'เพิ่มเซนเซอร์เพื่อเช็กเส้นทางสัญญาณ');
+  $('#map-review').textContent=t(count?'เช็กสัญญาณ →':'＋ เพิ่มเซนเซอร์');
+}
+function reviewSignal(){
+  if(state.nodes.length){location.hash='advisor';return;}
+  $('#map-wrap .map-dock [data-tool="node"]').click();
+}
+$('#map-review').onclick=reviewSignal;
+$('.map-review-shortcut').onclick=reviewSignal;
+window.addEventListener('plan-updated',renderMapReview);
+document.addEventListener('filedlink-languagechange',renderMapReview);
+renderMapReview();
+
+
+let guidedTest='';
+function activePilotLayout(){
+ if(!pilot)return '';
+ const key=planKey(state);
+ return ['original','revised'].find(layout=>planKey(pilot[layout])===key)||'';
+}
+function selectPilotLayout(layout){
+ if(!pilot||activePilotLayout()===layout)return;
+ checkpoint();
+ const tests=state.tests;
+ state=structuredClone(pilot[layout]);
+ state.tests=tests;
+ selected=state.gateway.id;
+ update();
+}
+function renderFieldTest(){
+ const n=state.nodes.find(n=>n.id===$('#test-node').value);
+ const context=$('#field-test-context'), preview=$('#test-result-preview'), en=language==='en';
+ context.hidden=!n;
+ if(n){
+   const real=!pilot&&$('#test-real').checked;
+   context.textContent=(real?(en?'Field measurement · ':'ผลทดสอบจริง · '):(en?'Practice result · ':'ผลซ้อม · '))+
+     t(n.name)+' · '+formatLinkDistance(distance(state.gateway,n),en?'en':'th-TH')+
+     (en?' from the receiver':' จากตัวรับหลัก');
+ }
+ const sent=$('#test-sent').valueAsNumber,received=$('#test-received').valueAsNumber;
+ preview.hidden=!(Number.isInteger(sent)&&Number.isInteger(received)&&sent>0&&received>=0&&received<=sent);
+ if(!preview.hidden)preview.textContent=(en?'Received ':'รับได้ ')+Number((100*received/sent).toFixed(1))+'%';
+ $('#test-save').textContent=!pilot&&$('#test-real').checked
+   ? (en?'Save field result':'บันทึกผลทดสอบจริง')
+   : (en?'Save practice result':'บันทึกผลซ้อม');
+ $('#test-save').disabled=!n;
+}
+function openFieldTest(id){
+ if(!state.nodes.some(n=>n.id===id))return;
+ guidedTest=id;
+ $('#test-real').checked=false;
+ initializeTestTime(true);
+ for(const key of ['sent','received','rssi','snr','notes'])$('#test-'+key).value='';
+ $('#test-error').textContent='';
+ const layout=activePilotLayout();
+ if(layout&&pilot?.kind==='1'){
+   $('#test-sent').value='100';
+   $('#test-received').value=layout==='revised'?'96':'72';
+ }
+ location.hash='validation';
+}
+function refreshFieldTestRoute(){
+ if(location.hash!=='#validation'){guidedTest='';return;}
+ if(guidedTest)$('#test-node').value=guidedTest;
+ renderFieldTest();
+}
+$('#test-form').addEventListener('input',()=>{
+ $('#test-error').textContent='';
+ renderFieldTest();
+});
+document.addEventListener('filedlink-languagechange',renderFieldTest);
+$('#test-form').onsubmit=e=>{
+ e.preventDefault();
+ const n=state.nodes.find(n=>n.id===$('#test-node').value);
+ const sent=$('#test-sent').valueAsNumber,received=$('#test-received').valueAsNumber;
+ if(!n||!Number.isInteger(sent)||sent<1||!Number.isInteger(received)||received<0||received>sent){
+   $('#test-error').textContent=t('เลือกจุดวัดและตรวจจำนวนครั้งที่รับ ต้องไม่เกินจำนวนที่ส่ง');
+   return;
+ }
+ if(state.tests.length>=1000){
+   $('#test-error').textContent=t('บันทึกได้สูงสุด 1,000 ครั้ง ดาวน์โหลดผลก่อนเริ่มแผนใหม่');
+   return;
+ }
+ const time=new Date($('#test-time').value);
+ if(!Number.isFinite(time.getTime())){
+   $('#test-error').textContent=language==='en'?'Enter a valid test date and time.':'กรอกวันและเวลาทดสอบให้ถูกต้อง';
+   return;
+ }
+ const plan=analyzedPlan(),a=analyze(plan.gateway,n,plan),real=!pilot&&$('#test-real').checked;
+ const value=id=>$(id).value===''?null:$(id).valueAsNumber;
+ checkpoint();
+ state.tests.push({
+   nodeId:n.id,nodeName:n.name,time:time.toISOString(),sent,received,
+   rssi:value('#test-rssi'),snr:value('#test-snr'),notes:$('#test-notes').value,real,
+   predictedRx:a.invalid?null:a.rx,
+   prediction:{freeSpaceRxDbm:a.invalid?null:a.rx,
+     modeledRxDbm:a.terrainStatus==='ready'?a.modeledRx:null,
+     reserveDb:a.terrainStatus==='ready'?a.modeledMargin:null},
+   snapshot:testSnapshot(plan,n,currentChoice(plan)),
+ });
+ const returnToOverview=Boolean(guidedTest);
+ $('#test-error').textContent='';
+ update();
+ $('#test-node').value=n.id;
+ for(const key of ['sent','received','rssi','snr','notes'])$('#test-'+key).value='';
+ initializeTestTime(true);
+ renderFieldTest();
+ toast(real?'บันทึกผลทดสอบในเครื่องนี้แล้ว':'บันทึกเป็นผลซ้อมแล้ว');
+ if(returnToOverview)location.hash='advisor';
+};
+$('#tests-csv').onclick=function(){
+  if(!state.tests.length)return toast('ยังไม่มีผลทดสอบให้ดาวน์โหลด');
+  const quote=value=>{
+    const text=typeof value==='string'&&/^(?:\s*[=+@-]|[\t\r\n])/.test(value)?"'"+value:String(value??'');
+    return '"'+text.replace(/"/g,'""')+'"';
+  };
+  const header=['time_iso','node','source','sent','received','pdr_percent','rssi_dbm','snr_db',
+    'free_space_rx_dbm','modeled_rx_dbm','reserve_db','model_version','terrain_id','radio_profile',
+    'frequency_mhz','tx_dbm','modulation','rate_index','fec','sensitivity_dbm','sensitivity_source',
+    'context_json','notes'];
+  const rows=state.tests.map(test=>{
+    const radio=test.snapshot?.radio;
+    return [test.time,test.nodeName,test.real?'manual field measurement':'simulation',test.sent,test.received,
+      (100*test.received/test.sent).toFixed(2),test.rssi,test.snr,
+      test.prediction?.freeSpaceRxDbm??test.predictedRx,test.prediction?.modeledRxDbm,test.prediction?.reserveDb,
+      test.snapshot?.context?.modelVersion,test.snapshot?.context?.terrain?.provenance?.id,radio?.profile??'custom',
+      radio?.freq,radio?.tx,radio?.modulation,radio?.rate,radio?.fec,radio?.sensitivity,radio?.sensitivitySource,
+      JSON.stringify(test.snapshot?.context??null),test.notes];
+  });
+  download('filedlink-field-tests.csv',[header,...rows].map(row=>row.map(quote).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+};
+renderAdvisor=mountAdvisor({getState:analyzedPlan,applyHeight:height=>{checkpoint();state.gateway.height=height;update();toast('อัปเดตความสูงและคำนวณทุกจุดใหม่แล้ว');},openNode:id=>{select(id);location.hash='planner';document.body.classList.add('inspector-open');fit();}});
+$('.tool-panel').append($('.workspace-heading .actions'));$('.inspector').append($('.technical'));window.addEventListener('hashchange',route);window.addEventListener('hashchange',refreshFieldTestRoute);window.addEventListener('resize',()=>viewer?.resize());renderUI();if(!storageOK)toast('เปิดแผนที่บันทึกไม่ได้ จึงแสดงตัวอย่าง กรุณาเก็บไฟล์สำรอง');route();refreshFieldTestRoute();
+
+
+
+$('#go-pasted').onclick=()=>{const v=$('#coordinate-paste').value.trim().split(/[,\s]+/).map(Number);if(v.length!==2||!v.every(Number.isFinite)||Math.abs(v[0])>85||Math.abs(v[1])>180){$('#location-error').textContent='กรอกพิกัด 2 ค่า เช่น 14.07, 100.60';return;}$('#location-error').textContent='';$('#fly-lat').value=v[0];$('#fly-lon').value=v[1];$('#fly').click();};
+
+const renderSpotScore=mountSpotScore({getMap:()=>viewer,getPoint:()=>pinPending,getObstacles:()=>state.obstacles});
+function closePinMenu(){pinPending=null;$('#pin-menu').hidden=true;pendingMarker?.remove();pendingMarker=null;}
+function showPinMenu(p,existing){closePinMenu();pinPending={lat:p.lat,lon:p.lon};const menu=$('#pin-menu');$('#pin-advice').hidden=!existing||!state.nodes.some(n=>n.id===p.id);$('#pin-title').textContent=existing?p.name:tool==='field'?'ใช้ตรงนี้เป็นสวนไหม?':'อยากวางอะไรตรงนี้?';$('#pin-coords').textContent=p.lat.toFixed(6)+', '+p.lon.toFixed(6);$('#pin-add-actions').hidden=existing||tool==='field'||!inside(p,state.boundary);$('#pin-field-actions').hidden=existing||(tool!=='field'&&inside(p,state.boundary));$('#pin-edit-actions').hidden=!existing;$('#pin-outside').hidden=existing||tool==='field'||inside(p,state.boundary);$$('[data-pin-kind]').forEach(b=>b.disabled=!inside(p,state.boundary));if(!existing){
+ const el=document.createElement('span');el.className='hud-pending-pin';el.textContent='+';
+ pendingMarker=new window.maplibregl.Marker({element:el}).setLngLat(lngLat(p)).addTo(viewer);
+ }$('#pin-delete').hidden=!existing||p.id===state.gateway.id;menu.hidden=false;renderSpotScore();}
+$('#pin-close').onclick=closePinMenu;
+$$('[data-pin-kind]').forEach(b=>b.onclick=()=>{if(!pinPending)return;const p={...pinPending};placePin(p,b.dataset.pinKind);});
+$('#pin-edit').onclick=()=>{closePinMenu();document.body.classList.add('inspector-open');$('#item-name').focus();$('#item-form').scrollIntoView({behavior:'smooth',block:'center'});};
+$('#pin-move').onclick=()=>{closePinMenu();setTool('move');toast('กดตำแหน่งใหม่ในสวนเพื่อย้ายหมุดนี้');};
+$('#pin-delete').onclick=deleteSelectedPin;
+$('#pin-boundary').onclick=()=>{closePinMenu();setTool('boundary');};
+window.addEventListener('keydown',e=>{if(e.key==='Escape')closePinMenu();});
+
+$$('[data-lang]').forEach(b=>b.onclick=()=>{setLanguage(b.dataset.lang);renderMap();renderAdvisor();});
+document.addEventListener('filedlink-languagechange',()=>{if(mapReady)applyPlannerLabels();});
+$('#toggle-tools').onclick=()=>{document.body.classList.toggle('tools-hidden');setTimeout(()=>viewer?.resize(),240);};
+$('#toggle-inspector').onclick=()=>document.body.classList.toggle('inspector-open');
+$('#close-inspector').onclick=()=>document.body.classList.remove('inspector-open');
+$('#map-undo').onclick=()=>$('#undo').click();
+$('#zoom-in').onclick=()=>viewer?.zoomIn();
+$('#zoom-out').onclick=()=>viewer?.zoomOut();
+installEasyFlow({setTool,resize:()=>viewer?.resize(),flyTo:p=>{
+ if(!viewer)return toast('รอแผนที่โหลดสักครู่ แล้วลองอีกครั้ง');
+ viewer.flyTo({center:lngLat(p),zoom:15,duration:900});
+ setTool('field');document.body.classList.remove('map-tools-open');
+ toast('คลิกตำแหน่งสวนบนแผนที่ แล้วกดยืนยันเริ่มสวนตรงนี้');
+},setPalette:changeMapStyle});
+$('#pin-new-field').onclick=()=>{if(!pinPending)return;let fresh;try{fresh=fieldAt(pinPending,state);validate(fresh);}catch{return toast('กรุณาเลือกจุดอื่นที่อยู่ห่างจากขอบแผนที่');}checkpoint();state=fresh;selected=state.gateway.id;update();setTool('inspect');fit();document.body.classList.remove('map-tools-open');toast('สวนใหม่พร้อมแล้ว คลิกในกรอบเพื่อเพิ่มจุดวัด กดย้อนกลับเพื่อคืนแผนเดิม');};
+
+installJourney({getState:()=>state});
+
+function openPlacementOptions(id){
+ setLinkFocus(id);
+ $('#signal-options').open=true;
+ visualAdvice.syncFocus();
+ $('#signal-options > summary').focus({preventScroll:true});
+ $('#signal-options').scrollIntoView({block:'start'});
+}
+
+const visualAdvice=mountVisualAdvice({
+ getState:analyzedPlan,
+ getFocus:()=>signalView?.getFocusedNode()||linkId,
+ setFocus:id=>{setLinkFocus(id);signalView?.focusNode(id);},
+ showOnMap:showAdviceOnMap,
+ applyGateway:gateway=>{checkpoint();state.gateway={...gateway};state.choice=null;update();toast('ปรับแผนแล้ว กดย้อนกลับบนแผนที่ได้');},
+ recordTest:id=>{signalView?.focusNode(id);openFieldTest(id);},
+ practice:Boolean(pilot),
+ onPreview:preview=>{
+   signalView?.setPreview(preview);
+   window.dispatchEvent(new Event('signal-preview'));
+ },
+});
+signalView=mountSignalOverview({
+ getPlan:analyzedPlan,
+ loadRenderer:loadMapRenderer,
+ mapStyle:MAP_STYLES.original,
+ localizeMap,
+  pilot:pilot?{...pilot,layout:activePilotLayout,select:selectPilotLayout}:null,
+  openForest:terrainPilot?()=>setMapView(true):null,
+  recordTest:openFieldTest,
+ openOptions:openPlacementOptions,
+});
+$('#pin-advice').onclick=()=>signalView.focusNode(linkId);
+visualAdvice.syncFocus();
+terrainPanel=mountTerrainPanel({
+ getState:()=>state,
+ loadLocalTerrain:terrainPilot?loadForestTerrain:undefined,
+ getFocus:signalView.getFocusedNode,
+ onSelect:signalView.focusNode,
+ getPreview:visualAdvice.getPreview,
+ onChange:()=>window.dispatchEvent(new Event('terrain-updated')),
+ setHeight:visualAdvice.setHeight,
+ onLocate:signalView.showTerrainPoint,
+ reviewPreview:openPlacementOptions,
+});
+mountPlanAI({
+ getState:analyzedPlan,
+ getFocusedNode:signalView.getFocusedNode,
+ showTerrainPoint:signalView.showTerrainPoint,
+ getProposal:()=>{
+   const preview=visualAdvice.getPreview();
+   if(preview)return {before:state.gateway,after:preview.trial.gateway,preview:true,afterLinks:preview.after,
+     readyBefore:preview.before.filter(link=>link.ready).length,readyAfter:preview.after.filter(link=>link.ready).length,
+     moveM:preview.moved,raiseM:preview.height-state.gateway.height};
+   if(pilot&&activePilotLayout()&&!terrainPanel.context())return {before:pilot.original.gateway,after:pilot.revised.gateway,
+     readyBefore:pilot.originalReady,readyAfter:pilot.revisedReady,moveM:pilot.moved,raiseM:pilot.raised};
+   const r=visualAdvice.getRecommendation();
+   if(!r)return null;
+   return {before:state.gateway,after:r.position??state.gateway,
+     readyBefore:r.ready,readyAfter:r.next,moveM:r.moved,raiseM:r.add};
+ },
+});
+terrainPanel.refresh();
+radioPanel=mountRadioProfile({
+  getState:()=>state,
+  applyRadio:radio=>{
+    const next={...state,radio};
+    try{validate(next);}catch(error){toast(error.message);radioPanel.render();return;}
+    checkpoint();state.radio=radio;update();
+  },
+});
+window.addEventListener('terrain-updated',()=>{
+  renderProfile();renderTests();renderChoice();renderAdvisor();
+});
+
+orchardPanel=mountOrchard({
+ getPlan:()=>state,getItem:item,setTool,download,notify:toast,
+ selectTree:id=>{select(id);document.body.classList.add('inspector-open');},
+ getCalibrationContext:()=>{const n=state.nodes.find(item=>item.id===linkId)||state.nodes[0];const plan=analyzedPlan();return {node:n,analysis:n?analyze(plan.gateway,n,plan):null};},
+ commitTrees:trees=>{
+  try{validate({...state,trees});}catch(error){toast(error.message);return;}
+  checkpoint();state.trees=trees;update();toast(language==='en'?'Trees updated. Check signal to review the paths.':'อัปเดตต้นไม้แล้ว เปิดเช็กสัญญาณเพื่อดูผล');
+ },
+ commitCalibration:records=>{
+  try{validate({...state,canopyCalibration:records});}catch(error){toast(error.message);return;}
+  checkpoint();state.canopyCalibration=records;update();toast(language==='en'?'Field calibration saved. Only matching radio settings will use it.':'บันทึกผลปรับเทียบแล้ว จะใช้เฉพาะกับค่าตั้งวิทยุชุดเดียวกัน');
+ },
+});
+placementPanel=mountPlacementUI({
+ getPlan:()=>state,getItem:item,setTool,select:id=>{select(id);document.body.classList.add('inspector-open');},
+ setTarget:id=>{targetPickNodeId=id;setTool('target');document.body.classList.remove('map-tools-open');},
+ applySite:site=>{
+  if(!site)return;
+  if(insideNoGo(site,state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));
+  checkpoint();Object.assign(state.gateway,{lat:site.lat,lon:site.lon,height:site.height,siteId:site.id});
+  selected=state.gateway.id;update();setTool('inspect');fit();toast(t('ย้ายตัวรับหลักไปยังจุดสำรวจแล้ว ตรวจสัญญาณและข้อจำกัดอีกครั้ง'));
+ },
+ commitSites:sites=>{try{validate({...state,receiverSites:sites});}catch(error){toast(error.message);return;}checkpoint();state.receiverSites=sites;if(!sites.some(site=>site.id===state.gateway.siteId))delete state.gateway.siteId;update();},
+ commitNoGo:areas=>{try{validate({...state,noGoAreas:areas});}catch(error){toast(error.message);return;}checkpoint();state.noGoAreas=areas;update();},
+});
+function renderPlacementGuide(){
+ const guide=document.getElementById('guide');if(!guide)return;
+ let section=document.getElementById('guide-orchard');if(!section){section=document.createElement('section');section.id='guide-orchard';section.className='orchard-guide';guide.append(section);}
+ const en=language==='en',L=(th,english)=>en?english:th;
+ section.innerHTML=`<div class="orchard-guide-heading"><span class="eyebrow">FILEDLINK / FIELD PLANNING</span><h2>${L('เพิ่มข้อมูลสวนให้คำแนะนำตรงพื้นที่จริง','Make the placement plan match your real field')}</h2><p>${L('เริ่มจากต้นไม้และตำแหน่งติดตั้งที่รู้จริง แล้วให้ระบบตรวจแนวและข้อจำกัดก่อนนำอุปกรณ์ไปลง','Add surveyed trees and possible device sites, then review the path and practical limits before installing.')}</p></div>
+   <div class="orchard-guide-visual"><svg viewBox="0 0 720 160" role="img" aria-label="${L('ตัวรับ เส้นสัญญาณ ต้นไม้ และจุดวัด','Receiver, path, trees and sensor')}" focusable="false"><rect x="12" y="18" width="696" height="124" rx="22" fill="#f4f8f3"/><path d="M64 82H650" stroke="#708a7b" stroke-width="4" stroke-dasharray="9 9"/><rect x="485" y="29" width="160" height="95" rx="13" fill="#f2dddd" opacity=".75"/><text x="565" y="52" text-anchor="middle" font-size="13" fill="#8b4751">${L('เขตห้ามติดตั้ง','No-go area')}</text><g fill="#76a97f" stroke="#38694f" stroke-width="3"><circle cx="250" cy="80" r="34"/><circle cx="313" cy="80" r="41"/><circle cx="377" cy="80" r="30"/></g><path d="M62 49v65m-10-53 10-10 10 10" stroke="#1c6245" stroke-width="7" stroke-linecap="round" fill="none"/><circle cx="648" cy="82" r="14" fill="#3789a9" stroke="white" stroke-width="5"/><text x="62" y="132" text-anchor="middle" font-size="12" fill="#345044">${L('ตัวรับ','Receiver')}</text><text x="313" y="137" text-anchor="middle" font-size="12" fill="#345044">${L('พุ่มที่สำรวจ','Surveyed crowns')}</text><text x="650" y="132" text-anchor="middle" font-size="12" fill="#345044">${L('จุดวัด','Sensor')}</text></svg></div>
+   <div class="orchard-guide-steps"><article><b>01</b><div><h3>${L('ใส่ต้นไม้รายต้น','Add individual trees')}</h3><p>${L('เปิด “ต้นไม้รายต้น” แล้วกดเพิ่มบนแผนที่ สร้างแถว หรือเลือกไฟล์ GeoJSON กรอกความสูง พุ่ม ใบ และที่มาของข้อมูล วันที่สำรวจต้องกรอกจากการสำรวจจริง','Open “Individual trees.” Add a map pin, generate rows, or import GeoJSON. Enter height, crown shape, foliage and its source. Enter a survey date only when you have actually surveyed it.')}</p></div></article><article><b>02</b><div><h3>${L('ขีดจุดที่ห้ามวางและจุดที่วางได้','Mark restricted and possible receiver sites')}</h3><p>${L('วาดเขตห้ามติดตั้ง แล้วเพิ่มจุดตัวรับที่มีไฟ อินเทอร์เน็ต และทางเข้าจริง เปรียบเทียบจะตัดจุดที่ทราบว่าใช้ไม่ได้ออก ส่วนจุดที่ยังไม่รู้จะขึ้นให้ตรวจ','Draw no-go areas and add receiver sites where power, internet and access are known. Comparison removes known conflicts and flags unknown facts for a site check.')}</p></div></article><article><b>03</b><div><h3>${L('ผูกจุดวัดกับพื้นที่และความยาวสาย','Keep each sensor inside its target and cable reach')}</h3><p>${L('เลือก Node เปิดรายละเอียด แล้วเลือกจุดที่ต้องการวัดบนแผนที่ ตั้งรัศมีพื้นที่และความยาวสาย ระบบแสดงระยะเส้นตรงจาก Node ถึงจุดหัววัด ไม่ใช่ระยะเดินสายจริง ให้เผื่อสายตามเส้นทางติดตั้งและการเข้าหัว','Select a node, choose its intended measurement point, then set the target radius and cable limit. The map shows straight-line distance, not a routed cable length. Allow extra cable for the real route and connections.')}</p></div></article><article><b>04</b><div><h3>${L('ปรับผลพุ่มด้วยผลวัด ไม่เดาค่า','Calibrate foliage from measurements, not guesses')}</h3><p>${L('ใช้ RSSI ทางโล่งเทียบกับ RSSI ผ่านพุ่มที่ระยะและค่าตั้งวิทยุเดียวกัน แต่ละคู่ต้องตรึงตำแหน่งรับส่งเดิม ต้องมีอย่างน้อย 3 คู่จาก 2 ระยะพุ่ม ระบบจะแสดงค่าสอบเทียบเฉพาะกับวิทยุและสภาพใบที่ตรงกัน','Pair clear-path and through-canopy RSSI at the same distance and radio settings, keeping the endpoints fixed within each pair. At least 3 pairs across 2 canopy depths are required. A fit only applies to the same radio settings and foliage condition.')}</p><code>k = Σ[depth × (clear RSSI − canopy RSSI)] / Σ[depth²]</code><p class="helper">${L('เป็นค่าสอบเทียบเบื้องต้น ไม่ใช่การรับประกันระยะ ต้องทดสอบแพ็กเก็ตจริงทุกครั้ง','This is an exploratory field fit, not a range guarantee. Always verify with actual packet tests.')}</p></div></article></div>
+   <a class="button" href="#planner">${L('ไปเพิ่มข้อมูลสวนบนแผนที่ →','Add field details on the map →')}</a>`;
+}
+renderPlacementGuide();document.addEventListener('filedlink-languagechange',renderPlacementGuide);
+mountFarmScenarios();
+
+floodMap=mountFloodMap({getViewer:()=>viewer,home:fit,closeMenu:closePinMenu});
+obstacleMap=mountObstacleMap({getViewer:()=>viewer,prepareInspection:()=>setTool('inspect')});
+if(terrainPilot){
+  forest3D=mountForest3D({getMap:()=>viewer,getPlan:()=>state,prepareInspection:()=>setTool('inspect'),hillside});
+  forest3D.setView(view3D);
+}
+
+let sensorModule;
+function loadSensorPage() {
+  if (location.hash !== '#data' || sensorModule) return;
+  if (pilot && !hillside) { location.replace('./#data'); return; }
+  const root = document.getElementById('data');
+  root.textContent = language === 'en' ? 'Opening sensor dashboard…' : 'กำลังเปิดหน้าข้อมูลเซนเซอร์…';
+  sensorModule = import('./sensor-page.js?v=20261130-readings').then(module => module.mountSensorPage(root,{hillside})).catch(() => {
+    sensorModule = null;
+    const retry = document.createElement('button');
+    retry.className = 'button';
+    retry.textContent = language === 'en' ? 'Could not open the dashboard. Retry' : 'เปิดหน้าข้อมูลไม่ได้ กดเพื่อลองอีกครั้ง';
+    retry.onclick = loadSensorPage;
+    root.replaceChildren(retry);
+  });
+}
+window.addEventListener('hashchange', loadSensorPage);
+loadSensorPage();

@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import './dist/vendor/terrain/proj4.js';
+const proj4 = globalThis.proj4;
+import {createPilotExample} from './dist/field-pilot-model.js';
+import {forestCells,forestCover,forestElevation,forestLinks,forestFeatures,forestVegetationFeatures} from './dist/forest-3d-model.js';
+import {signalOverview} from './dist/signal-overview-model.js';
+import {linkOutcome} from './dist/visual-advice-model.js';
+
+const load=file=>JSON.parse(readFileSync(new URL(file,import.meta.url)));
+const grid=load('./dist/forest-terrain/grid.json');
+const cover=forestCover(load('./dist/obstacle-example.json'));
+
+test('both maps depict classified hillside cover, including low plants without a resolvable canopy',()=>{
+  const plan=createPilotExample('hill').original;
+  const cells=forestCells(grid,proj4,plan,cover);
+  const vegetation=forestVegetationFeatures(cells);
+  assert.ok(cells.insideCells>0&&cells.classifiedCells<=cells.insideCells);
+  for(const kind of ['canopy-cover','low-cover','canopy','shrub']){
+    const feature=vegetation.find(f=>f.properties.kind===kind);
+    assert.ok(feature,kind);
+    const ring=feature.geometry.coordinates[0];
+    assert.deepEqual(ring[0],ring.at(-1));
+    if(kind.endsWith('cover'))assert.equal(feature.properties.height,undefined);
+  }
+  const planner=forestFeatures(plan,[],vegetation,'');
+  assert.deepEqual(planner.features,vegetation);
+  const unknown=forestCells(grid,proj4,plan,()=>null);
+  assert.equal(unknown.classifiedCells,0);
+  assert.deepEqual(forestVegetationFeatures(unknown),[]);
+});
+
+test('moving the hillside receiver keeps all three sensors and recomputes their distances and scores',()=>{
+  const {original,revised}=createPilotExample('hill');
+  const terrain={status:'ready',sample:forestElevation(grid,proj4)};
+  const layouts=[original,revised].map(plan=>signalOverview({...plan,terrain},true));
+  const [before,after]=layouts.map(view=>view.links);
+  assert.deepEqual(before.map(l=>l.node),after.map(l=>l.node));
+  assert.equal(before.length,3);
+  assert.ok(before.every((l,i)=>l.meters!==after[i].meters));
+  assert.deepEqual(layouts.map(view=>view.links.filter(l=>l.status==='trial').length),[1,2]);
+  assert.ok(before.some((l,i)=>l.score.value<after[i].score.value));
+  assert.ok(layouts.every(view=>view.priority?.status==='blocked'));
+});
+
+test('the real forest demo distinguishes the three links and updates a mast trial',()=>{
+  const plan=createPilotExample('forest').original;
+  const terrain=forestElevation(grid,proj4);
+  const cells=forestCells(grid,proj4,plan,cover);
+  assert.deepEqual([cells.min,cells.max],[206.2,282.2]);
+  const links=forestLinks(plan,terrain,cover);
+  assert.deepEqual(links.map(l=>l.status),['blocked','clear','tight']);
+  assert.ok(links.every(l=>l.complete));
+  assert.ok(links[0].profile.d<links[1].profile.d);
+  assert.ok(links[2].treeMeters>150);
+  const taller=forestLinks(plan,terrain,cover,5);
+  assert.ok(taller[2].profile.minimum>links[2].profile.minimum);
+  assert.equal(plan.gateway.height,5);
+});
+
+test('a gap in elevation cannot become a clear forest route',()=>{
+  const plan=createPilotExample('forest').original;
+  const links=forestLinks(plan,()=>null,()=>0);
+  assert.deepEqual(links.map(l=>l.status),['unknown','unknown','unknown']);
+});
+
+test('the 3D view and advisor agree for both forest receiver locations',()=>{
+  const {original,revised}=createPilotExample('forest');
+  const sample=forestElevation(grid,proj4);
+  const outcomes=[original,revised].map(plan=>{
+    const links=forestLinks(plan,sample,cover);
+    const advisor=plan.nodes.map(node=>linkOutcome({...plan,terrain:{status:'ready',sample}},node));
+    assert.deepEqual(links.map(link=>link.status==='clear'?'trial':link.status),advisor.map(link=>link.status));
+    return advisor.filter(link=>link.ready).length;
+  });
+  assert.deepEqual(outcomes,[1,2]);
+});
