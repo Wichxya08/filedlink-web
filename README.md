@@ -36,6 +36,6 @@ Basemap tiles, live terrain outside the bundled scene, flood layers, live farm r
 - `dist/` contains the web app, maps, licensed local libraries and the recorded test.
 - `worker/` contains the local JSON API handlers. `scripts/` contains the loopback server and launcher.
 - `ml/` documents the satellite classifier, training inputs and terrain clips.
-- Run `npm test` to check the radio model, terrain, map interactions at the model level, sensor data, API and local release. GitHub Actions runs the tests on supported Node versions before the public Pages deployment.
+- Run `npm test` to check the radio model, terrain, map interactions at the model level, sensor data, API and local release. GitHub Actions runs the tests on supported Node versions. For a public preview, select **GitHub Actions** under the repository's **Settings → Pages**, then run **Verify and publish FiledLink** from Actions. It publishes only `dist/` after the checks pass.
 
 [Data handling](dist/privacy.html) · [Project use](dist/terms.html)

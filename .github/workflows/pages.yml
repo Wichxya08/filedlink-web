@@ -20,9 +20,21 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
-  deploy:
-    needs: verify
+  pages-status:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.site.outputs.enabled }}
+    steps:
+      - id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          enabled=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.has_pages')
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: [verify, pages-status]
+    if: needs.pages-status.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
