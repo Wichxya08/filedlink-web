@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planBrief} from './worker/plan-brief.js';
+import {geminiModel} from './worker/gemini.js';
 
 const site = 'https://filedlink.example';
 const request = body => new Request(site + '/api/plan-brief',{
@@ -74,17 +75,22 @@ test('Thai directions use the preview receiver and never borrow an old obstructi
   }
 });
 
-test('a busy advisor retries once within the same deadline and keeps the same plan',async()=>{
-  let attempts=0,prior;
+test('a busy advisor switches models once and keeps the same plan',async()=>{
+  let prior;
+  const endpoints=[];
   const brief={issue:'Modeled obstruction.',nextStep:'Try a taller pole.',verification:'Count packets.'};
-  const response=await planBrief(request(input),config,async (_url,options)=>{
-    if(++attempts===1){prior=options;return new Response(null,{status:503,headers:{'Retry-After':'0'}});}
-    assert.equal(options.signal,prior.signal);
+  const response=await planBrief(request(input),config,async (url,options)=>{
+    endpoints.push(url);
+    if(endpoints.length===1){prior=options;return new Response(null,{status:503,headers:{'Retry-After':'0'}});}
+    assert.ok(!options.signal.aborted);
     assert.equal(options.body,prior.body);
     return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(brief)}]}}]});
   });
-  assert.equal(attempts,2);
-  assert.deepEqual((await response.json()).brief,brief);
+  assert.equal(endpoints.length,2);
+  assert.notEqual(endpoints[0],endpoints[1]);
+  const answer=await response.json();
+  assert.ok(endpoints[1].endsWith('/'+answer.model+':generateContent'));
+  assert.deepEqual(answer.brief,brief);
 });
 
 test('long provider backoff and quota errors do not trigger repeated requests',async()=>{
@@ -106,7 +112,7 @@ test('Gemini receives the selected task and numeric context without names or coo
   const brief = {issue:'Node 1 crosses tree cover.',nextStep:'Try the proposed layout.',verification:'Count the packets that arrive.'};
   const res = await planBrief(request({...input,topic:'placement',focus:1,comparison,
     links:[{...link,obstacle,measuredTest,name:'never forward',latitude:14}]}), config, async (url, options) => {
-    assert.match(url,/gemini-3\.1-flash-lite:generateContent$/);
+    assert.ok(url.endsWith('/'+geminiModel+':generateContent'));
     const body = JSON.parse(options.body);
     assert.equal(body.generationConfig.thinkingConfig.thinkingLevel,'minimal');
     const facts = JSON.parse(body.contents[0].parts[0].text);

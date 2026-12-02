@@ -1,4 +1,4 @@
-import {geminiModel as model,geminiModelUrl,providerFailure} from './gemini.js';
+import {requestGemini,providerFailure} from './gemini.js';
 import {DR124_PROFILE} from '../dist/radio-profile.js';
 import archive from '../dist/sensor-test-2026-10-30.json' with {type:'json'};
 const statuses=new Set(['outside','range','unknown','blocked','tight','weak','trial']);
@@ -200,31 +200,16 @@ export async function planBrief(request,env,upstream=fetch){
   }catch{return reply({error:'invalid_plan'},400);}
   if(!snapshot)return reply({error:'invalid_plan'},400);
   try{
-    const endpoint=geminiModelUrl+':generateContent';
-    const options={
-      method:'POST',redirect:'error',
-      headers:{'Content-Type':'application/json','x-goog-api-key':env.GEMINI_API_KEY},
-      signal:AbortSignal.timeout(28000),
-      body:JSON.stringify({
+    const payload={
         systemInstruction:{parts:[{text:instructions}]},
         contents:[{parts:[{text:JSON.stringify(snapshot,(key,value)=>key==='terrainRisk'&&value
           ?{location:'[MAP_POINT]',heightAboveGroundM:value.heightAboveGroundM}:value)}]}],
         generationConfig:{thinkingConfig:{thinkingLevel:'minimal'},responseMimeType:'application/json',responseSchema:{
           type:'OBJECT',properties:Object.fromEntries(keys.map(key=>[key,{type:'STRING'}])),required:keys,
         },maxOutputTokens:900},
-      }),
     };
-    let response=await upstream(endpoint,options);
-    if([502,503,504].includes(response.status)){
-      const after=response.headers.get('retry-after');
-      const delay=after===null?650:/^\d+$/.test(after)?Number(after)*1000:Date.parse(after)-Date.now();
-      if(Number.isFinite(delay)&&delay<=2000&&!options.signal.aborted){
-        await response.body?.cancel();
-        await new Promise(resolve=>setTimeout(resolve,Math.max(250,delay)));
-        options.signal.throwIfAborted();
-        response=await upstream(endpoint,options);
-      }
-    }
+    const deadline=AbortSignal.any([request.signal,AbortSignal.timeout(34000)]);
+    const {response,model}=await requestGemini(env.GEMINI_API_KEY,payload,deadline,upstream);
     if(!response.ok){
       console.warn(JSON.stringify({event:'gemini_response',status:response.status,model}));
       const failure=await providerFailure(response);
@@ -236,7 +221,7 @@ export async function planBrief(request,env,upstream=fetch){
     return reply({model,brief:checkRadioAdvice(useMappedDirections(result,snapshot),snapshot)});
   }catch(error){
     const timeout=error?.name==='TimeoutError'||error?.name==='AbortError';
-    console.warn(JSON.stringify({event:'gemini_failed',reason:timeout?'timeout':'invalid_or_unavailable',model}));
+    console.warn(JSON.stringify({event:'gemini_failed',reason:timeout?'timeout':'invalid_or_unavailable'}));
     return reply({error:timeout?'gemini_timeout':'gemini_unavailable'},timeout?504:502);
   }
 }

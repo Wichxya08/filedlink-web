@@ -43,6 +43,22 @@ test('after restart a background check confirms model support once without gener
   assert.equal(calls,1);
 });
 
+test('a missing primary model still allows the same saved key to connect through the alternate',async()=>{
+  const visited=[];
+  const connection=createGeminiConnection(fixture,{save:async()=>{},upstream:async(url,options)=>{
+    const name=new URL(url).pathname.split('/').pop().split(':')[0];
+    visited.push([options.method,name]);
+    if(name===geminiModel)return new Response(null,{status:404});
+    if(options.method==='POST')return generated();
+    return Response.json({name:'models/'+name,supportedGenerationMethods:['generateContent']});
+  }});
+  assert.deepEqual(await connection.status(),{available:true});
+  assert.deepEqual(await connection.connect(fixture),{available:true});
+  assert.deepEqual(visited.map(entry=>entry[0]),['GET','GET','POST','POST']);
+  assert.equal(visited[1][1],visited[3][1]);
+  assert.notEqual(visited[1][1],geminiModel);
+});
+
 test('the credential round-trips under the current OS user outside the served directory',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'filedlink-key-test-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));

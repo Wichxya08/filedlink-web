@@ -41,6 +41,7 @@ function baseline(data) {
   const change = data.comparison;
   const test = change?.preview ? null : link.measuredTest;
   const name = `Node ${data.focus}`;
+  const score = link.score == null ? '' : ` · ${link.score}/10`;
   const obstacle = obstacleNames[link.obstacle?.type];
   const receiver=data.placement?.receiver,target=data.placement?.sensorTarget;
   const placementIssue=receiver?.inNoGo?L('ตัวรับอยู่ในเขตห้ามติดตั้ง','The receiver is inside a restricted area'):
@@ -58,7 +59,7 @@ function baseline(data) {
           :target&&!target.marked
             ?L('ปักจุดที่ต้องการวัด แล้วตั้งความยาวสายจากเส้นทางติดตั้งจริง','Mark the intended measurement point and set cable length for the real installation route')
             :null;
-  const risk = `${name} · ${fmt(link.distanceM)} · ${link.unknownReason==='canopy'?L('ต้องตรวจพุ่มต้นไม้และผลรับส่งจริง','Tree cover needs a field check'):L(...statuses[link.status])}`;
+  const risk = `${name}${score} · ${fmt(link.distanceM)} · ${link.unknownReason==='canopy'?L('ต้องตรวจพุ่มต้นไม้และผลรับส่งจริง','Tree cover needs a field check'):L(...statuses[link.status])}`;
   const previous = test ? L(
     `ผลที่บันทึกไว้คือ ${test.received}/${test.sent} แพ็กเก็ต ทดสอบซ้ำด้วยตำแหน่งและการตั้งค่าเดิม`,
     `The recorded test received ${test.received}/${test.sent} packets. Repeat with the same placements and radio settings.`,
@@ -78,6 +79,7 @@ function baseline(data) {
     nextStep:(receiver?.inNoGo||receiver?.status==='blocked'||target?.status==='blocked'?placementAction:null)??(data.topic === 'placement' && movement
       ? L(`${change.preview?'แบบที่กำลังลองคือ':'ลอง'}${movement} โดยคงเซนเซอร์ไว้จุดเดิม · ระยะ ${name} ${distanceChange}`,`${change.preview?'Your preview':'Try this layout'}: ${movement}, keeping sensors in place. Planned distance for ${name}: ${distanceChange}.`)
       : data.topic === 'test' ? L('วางบอร์ดที่ตำแหน่งและความสูงในแผน ใช้ค่าตั้งเดียวกันทุกครั้ง','Place the boards at the planned locations and heights. Use the same settings for each run.')
+      : change?.preview && link.status==='trial' ? L(`ลองส่งจากจุดเดิม โดยตั้งเสาตัวรับที่ ${data.receiverHeightM} ม. ตามที่ลองในแผน`,`Try a packet test at the same sensor with the receiver mast at the preview height of ${data.receiverHeightM} m.`)
       : placementAction??L(...actions[link.status])),
     verification:previous,
   };
@@ -145,11 +147,12 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
     refresh();
   }
 
-  function paint(brief, generated, data) {
+  function paint(brief, generated, data, model) {
     output.replaceChildren();
     answered.hidden = !data.question || !generated;
     answered.textContent = answered.hidden ? '' : L('คำถามของคุณ · ','Your question · ') + data.question;
-    $('.field-ai-source').textContent = generated ? 'Gemini 3.1 Flash-Lite' : L('จากแบบจำลอง LoRa','LoRa model');
+    const modelName = model?.match(/^gemini-([\d.]+)-flash(-lite)?$/);
+    $('.field-ai-source').textContent = generated ? (modelName ? `Gemini ${modelName[1]} Flash${modelName[2]?'-Lite':''}` : 'Gemini') : L('จากแบบจำลอง LoRa','LoRa model');
     $('.field-ai-source').dataset.generated = String(generated);
     if (!brief) {
       output.textContent = L('วางเซนเซอร์ในแผนเพื่อดูคำแนะนำ','Place a sensor to see guidance for this plan.');
@@ -197,7 +200,7 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
       button.disabled = !data.links.length;
     }
     const retryConnection = !geminiReady && Boolean(connectionIssue) &&
-      !['invalid_gemini_key','gemini_access_denied','model_unavailable'].includes(connectionIssue);
+      !['invalid_gemini_key','gemini_access_denied'].includes(connectionIssue);
     run.disabled = !data.links.length || (!geminiReady && !retryConnection);
     run.textContent = retryConnection ? L('ลองเชื่อมต่ออีกครั้ง','Retry connection') : request ? L('หยุดรอคำตอบ','Stop waiting') : question ? L('ถามคำถามเดิมอีกครั้ง','Ask again') : L('ถาม Gemini','Ask Gemini');
     run.title = L('ใช้ระยะ ผลคำนวณ และจำนวนแพ็กเก็ตที่บันทึก','Uses distance, modeled link metrics, and recorded packet counts.');
@@ -259,7 +262,7 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
     stopPending();
     viewKey = key;
     captions(data);
-    paint(cached ?? baseline(data),Boolean(cached),data);
+    paint(cached?.brief ?? baseline(data),Boolean(cached),data,cached?.model);
     status.textContent = contextChanged && !enabled && input.value.trim()
       ? L('แผนหรือจุดวัดเปลี่ยนแล้ว กดส่งเพื่อถามตามแผนล่าสุด','The layout or sensor changed. Send your question to use the current plan.') : '';
     if (!enabled || !data.links.length || !geminiReady) return;
@@ -294,11 +297,12 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
         status.textContent = error === 'gemini_busy' ? L('Gemini ยังไม่ว่าง ข้อแนะนำด้านบนคำนวณจากแผนที่เลือก คุณลองย้ายตัวรับหรือบันทึกผลต่อได้เลย','Gemini is busy. The guidance above comes from your selected plan. You can still compare locations or record a test.')
           : error === 'quota' ? L('โควตา Gemini เต็ม ตอนนี้ใช้คำแนะนำจากแผนได้','Gemini quota reached. The plan guidance above is available.')
           : error === 'gemini_timeout' ? L('Gemini ตอบช้า ลองกดถามอีกครั้ง','Gemini took too long. Ask again to retry.')
-          : ['invalid_gemini_key','gemini_access_denied','model_unavailable'].includes(error) ? L('Google ยังไม่อนุญาตให้ใช้คีย์นี้กับโมเดล ลองเชื่อมคีย์ใหม่','Google could not use this key with the model. Reconnect it on this computer.')
+          : error === 'model_unavailable' ? L('Google ยังเปิดรุ่นที่ใช้ตอบคำถามไม่ได้ ลองถามใหม่ได้','The Gemini models are currently unavailable. You can ask again.')
+          : ['invalid_gemini_key','gemini_access_denied'].includes(error) ? L('Google ยังไม่อนุญาตให้ใช้คีย์นี้กับโมเดล ลองเชื่อมคีย์ใหม่','Google could not use this key with the model. Reconnect it on this computer.')
           : error === 'sign_in_required' ? L('เปิดหน้านี้ใหม่แล้วเข้าสู่ระบบ FiledLink เพื่อถาม Gemini','Reload the page and sign in to FiledLink to use Gemini.')
           : error === 'invalid_plan' ? L('Gemini อ่านแผนนี้ไม่ได้ ลองตรวจตำแหน่งและความสูงของอุปกรณ์','Gemini could not read this plan. Check the device placements and heights.')
           : L('ตอนนี้ติดต่อ Gemini ไม่ได้ ข้อแนะนำด้านบนมาจากแผนที่เลือก','Gemini is unavailable. The guidance above comes from your selected plan.');
-        if(['invalid_gemini_key','gemini_access_denied','model_unavailable'].includes(error)) {
+        if(['invalid_gemini_key','gemini_access_denied'].includes(error)) {
           geminiReady=false;
           connectionIssue=error;
           captions(data);
@@ -306,9 +310,9 @@ export function mountPlanAI({getState,getFocusedNode,getProposal,showTerrainPoin
         return;
       }
       const brief = keepClaimsWithinEvidence(result.brief,data);
-      cache.set(key,brief);
+      cache.set(key,{brief,model:result.model});
       if (cache.size > 16) cache.delete(cache.keys().next().value);
-      paint(brief,true,data);
+      paint(brief,true,data,result.model);
       status.textContent = L('Gemini อัปเดตคำตอบแล้ว','Gemini updated this answer.');
     } catch {
       if (!job.signal.aborted) {

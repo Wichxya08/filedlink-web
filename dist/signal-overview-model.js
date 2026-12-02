@@ -50,9 +50,10 @@ export function formatLinkDistance(meters, locale = 'en') {
   return new Intl.NumberFormat(locale, {maximumFractionDigits:0}).format(meters) + (thai?' ม.':' m');
 }
 
-export function signalOverview(plan, practice = false) {
+export function signalOverview(savedPlan, practice = false, preview = null) {
+  const plan = preview?.trial ?? savedPlan;
   const links = plan.nodes.map((node, i) => {
-    const {analysis, status} = linkOutcome(plan, node);
+    const {analysis, status} = preview ? preview.after[i] : linkOutcome(plan, node);
     const gaps = analysis.terrainStatus==='incomplete'
       ? terrainSections(analysis.samples).filter(section=>!section.known)
       : [];

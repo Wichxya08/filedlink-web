@@ -66,7 +66,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
   exampleLink.className='forest-example-link';exampleLink.dataset.localized='';
   exampleLink.href='./?example=forest&view=3d#planner';
   note.after(exampleLink);
-  let enabled=false,data,request,error=false,links=[],baselineLinks=[],cells,vegetation=[],focus='',extra=0,inspecting=false,point;
+  let enabled=false,data,request,error=false,links=[],cells,vegetation=[],focus='',extra=0,trialPosition,previewDirty=false,inspecting=false,point;
   let covered=false,cellKey='',woodlandPoint,treeCount=0,needsFrame=true,vegetationSource,hadMesh;
   let cameraMap,pendingCamera;
   toolbar.querySelector('.forest-closeup').onclick=()=>{
@@ -214,7 +214,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
     if(!link)return;
     const {profile,status,treeMeters,coverMeters}=link;
     box.dataset.status=status;
-    box.querySelector('h3').textContent=(extra>0?L('ผลทดลอง · ','Preview · '):'')+t(link.node.name)+' · '+labels()[status];
+    box.querySelector('h3').textContent=(extra>0||trialPosition?L('ผลทดลอง · ','Preview · '):'')+t(link.node.name)+' · '+labels()[status];
     $('.forest-study-numbers').textContent=[
       L('ระยะจากตัวรับ ','From receiver ')+formatLinkDistance(profile.d,language),
       link.score?L('คะแนนประเมิน ','Estimated score ')+link.score.value+'/10':'',
@@ -309,12 +309,10 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
     }
     [...nav.children].forEach((button,i)=>{
       const link=links[i];
-      const current=baselineLinks[i];
       button.dataset.status=link.status;
       button.setAttribute('aria-pressed',String(link.node.id===focus));
-      button.textContent=`${i+1}. ${t(link.node.name)} · ${formatLinkDistance(link.profile.d,language)}`+(current.score?` · ${current.score.value}/10`:'');
-      if(extra>0&&link.score?.value!==current.score?.value)
-        button.textContent+=' · '+L('ทดลอง ','Preview ')+(link.score?link.score.value+'/10':'—');
+      button.textContent=`${i+1}. ${t(link.node.name)} · ${formatLinkDistance(link.profile.d,language)} · `+
+        (extra>0||trialPosition?L('ทดลอง ','Preview '):'')+(link.score?link.score.value+'/10':'—');
       button.title=labels()[link.status];
     });
     const height=$('.forest-study-height');
@@ -348,8 +346,9 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
       woodlandPoint=woodland.point;treeCount=woodland.count;
       cellKey=key;vegetationSource=undefined;
     }
-    baselineLinks=forestLinks(plan,data.sample,data.cover);
-    links=extra?forestLinks(plan,data.sample,data.cover,extra):baselineLinks;
+    const measuredFrom=trialPosition?{...plan,gateway:{...plan.gateway,...trialPosition}}:plan;
+    links=forestLinks(measuredFrom,data.sample,data.cover,extra);
+    previewDirty=false;
     const chosen=getFocus();
     if(links.some(link=>link.node.id===chosen))focus=chosen;
     else if(!links.some(link=>link.node.id===focus))focus=links[0]?.node.id??'';
@@ -370,7 +369,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
       }).catch(()=>{error=true;render();}).finally(()=>{request=undefined;});
   }
 
-  $('.forest-study-height input').oninput=event=>{extra=Number(event.target.value);onHeightTrial(extra);update();};
+  $('.forest-study-height input').oninput=event=>{trialPosition=undefined;extra=Number(event.target.value);onHeightTrial(extra);update();};
   function setInspectionMode(next){
     if(next===inspecting)return;
     if(next)prepareInspection();
@@ -379,8 +378,17 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
   $('.forest-inspect').onclick=()=>setInspectionMode(!inspecting);
   toolbar.querySelector('.forest-inspection-toggle').onclick=()=>setInspectionMode(!inspecting);
   document.addEventListener('filedlink-languagechange',render);
-  window.addEventListener('plan-updated',()=>{extra=0;point=undefined;update();});
+  window.addEventListener('plan-updated',()=>{extra=0;trialPosition=undefined;point=undefined;update();});
+  window.addEventListener('hashchange',()=>{if(previewDirty&&!planner.hidden)update();});
   return {setView,restore,refreshCanopy(){render();restore();},showField:()=>frameField(true),hasFramed:()=>enabled&&covered&&!needsFrame,getFocusedNode:()=>enabled&&covered?focus:'',
+    setPreview(gateway){
+      const base=getPlan().gateway;
+      const height=gateway?gateway.height-base.height:0;
+      const position=gateway&&(gateway.lat!==base.lat||gateway.lon!==base.lon)?{lat:gateway.lat,lon:gateway.lon}:undefined;
+      if(height===extra&&position?.lat===trialPosition?.lat&&position?.lon===trialPosition?.lon)return;
+      extra=height;trialPosition=position;point=undefined;previewDirty=true;
+      if(!planner.hidden)update();
+    },
     focusNode(id){if(id!==focus&&links.some(link=>link.node.id===id)){focus=id;render();restore();}},
     leaveInspection(){if(inspecting){inspecting=false;point=undefined;render();}},
     inspect(p){if(!enabled||!inspecting||!covered)return false;point=p;drawPoint();return true;}};

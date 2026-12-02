@@ -1,5 +1,5 @@
 import {linkOutcome} from './visual-advice-model.js';
-import {mountPlanAI} from './plan-ai.js?v=20261201-map-reference';
+import {mountPlanAI} from './plan-ai.js?v=20261203-live';
 import {mountFloodMap} from './flood-map.js';
 import {mountFarmScenarios} from './farm-scenarios.js';
 import {mountVisualAdvice} from './visual-advice.js';
@@ -7,10 +7,10 @@ import {installJourney} from './journey.js';
 import {fieldAt} from './map-links.js';
 import {installEasyFlow} from './easy-flow.js';
 import {mountSpotScore} from './spot-score-ui.js';
-import {mountSignalOverview} from './signal-overview.js?v=20261202-woodland';
+import {mountSignalOverview} from './signal-overview.js?v=20261203-live';
 import {mountTerrainPanel} from './terrain-panel.js?v=20261202-woodland';
 import {mountObstacleMap} from './obstacle-map.js';
-import {mountForest3D} from './forest-3d.js?v=20261202-woodland';
+import {mountForest3D} from './forest-3d.js?v=20261203-live';
 import {loadForestTerrain,fieldTopoStyle,coversForestField} from './forest-data.js';
 import {createPilotExample,forestPlot} from './field-pilot-model.js?v=20261202';
 import {formatLinkDistance,pilotLayoutForPlan,pilotReceiver,pilotLinkComparison} from './signal-overview-model.js';
@@ -994,16 +994,20 @@ function openPlacementOptions(id){
  $('#signal-options').scrollIntoView({block:'start'});
 }
 
+function applyReceiverPreview(gateway){
+ checkpoint();state.gateway={...gateway};state.choice=null;update();toast('ปรับแผนแล้ว กดย้อนกลับบนแผนที่ได้');
+}
 const visualAdvice=mountVisualAdvice({
  getState:analyzedPlan,
  getFocus:()=>signalView?.getFocusedNode()||linkId,
  setFocus:setLinkFocus,
  showOnMap:showAdviceOnMap,
- applyGateway:gateway=>{checkpoint();state.gateway={...gateway};state.choice=null;update();toast('ปรับแผนแล้ว กดย้อนกลับบนแผนที่ได้');},
+ applyGateway:applyReceiverPreview,
  recordTest:id=>{signalView?.focusNode(id);openFieldTest(id);},
  practice:Boolean(pilot),
  onPreview:preview=>{
    signalView?.setPreview(preview);
+   if(pendingMapHeight===null)forest3D?.setPreview(preview?.trial.gateway);
    window.dispatchEvent(new Event('signal-preview'));
  },
 });
@@ -1017,7 +1021,7 @@ signalView=mountSignalOverview({
  mapStyle, getCanopy:()=>highlightCrowns, setCanopy,
  localizeMap,
   pilot:pilot?{...pilot,layout:activePilotLayout,select:selectPilotLayout}:null,
-  recordTest:openFieldTest,
+  recordTest:(id,gateway)=>{if(gateway)applyReceiverPreview(gateway);openFieldTest(id);},
  openOptions:openPlacementOptions,
 });
 $('#pin-advice').onclick=()=>signalView.focusNode(linkId);

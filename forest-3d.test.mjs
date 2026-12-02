@@ -9,7 +9,8 @@ import {coversForestField} from './dist/forest-data.js';
 import {plantMesh} from './dist/tree-mesh.js';
 import {forestCells,forestCover,forestElevation,forestLinks,forestFeatures,forestVegetationFeatures} from './dist/forest-3d-model.js';
 import {signalOverview} from './dist/signal-overview-model.js';
-import {linkOutcome} from './dist/visual-advice-model.js';
+import {linkOutcome,previewPlan} from './dist/visual-advice-model.js';
+import {buildBriefInput} from './dist/advisor-context.js';
 
 const load=file=>JSON.parse(readFileSync(new URL(file,import.meta.url)));
 const grid=load('./dist/forest-terrain/grid.json');
@@ -91,6 +92,35 @@ test('a gap in elevation cannot become a clear forest route',()=>{
   const plan=createPilotExample('forest').original;
   const links=forestLinks(plan,()=>null,()=>0);
   assert.deepEqual(links.map(l=>l.status),['unknown','unknown','unknown']);
+});
+
+test('dragging and resetting the forest mast keeps map, score, risk and Gemini facts together',()=>{
+  const sample=forestElevation(grid,proj4);
+  const saved={...createPilotExample('forest').original,terrain:{status:'ready',sample}};
+  const id=saved.nodes[2].id;
+  for(const [add,score,status] of [[0,7,'tight'],[1,8,'tight'],[4,9,'tight'],[10,10,'trial'],[0,7,'tight']]){
+    const preview=add?previewPlan(saved,{add}):null;
+    const view=signalOverview(saved,true,preview);
+    const proposal=preview&&{preview:true,before:saved.gateway,after:preview.trial.gateway,beforeLinks:preview.before,afterLinks:preview.after,
+      readyBefore:1,readyAfter:preview.after.filter(link=>link.ready).length,moveM:0,raiseM:add};
+    const facts=buildBriefInput(saved,id,proposal,'priority','en');
+    const link=view.links[2], mapped=view.data.features.filter(f=>f.properties.id===id);
+    assert.equal(link.score.value,score);
+    assert.equal(link.status,status);
+    assert.equal(mapped.find(f=>f.properties.kind==='link').properties.status,status);
+    assert.equal(mapped.some(f=>f.properties.kind==='terrain-issue'),status==='tight');
+    assert.equal(facts.links[2].score,score);
+    assert.equal(facts.links[2].status,status);
+    assert.equal(Boolean(facts.links[2].terrainRisk),status==='tight');
+    assert.equal(facts.receiverHeightM,5+add);
+    assert.equal(facts.placement.receiver.mastHeightM,5+add);
+    assert.equal(forestLinks(saved,sample,cover,add)[2].score.value,score);
+    assert.equal(view.links.filter(l=>l.score?.value===10).length,status==='trial'?2:1);
+    if(add){assert.equal(facts.comparison.scoreBefore,7);assert.equal(facts.comparison.scoreAfter,score);}
+  }
+  assert.equal(saved.gateway.height,5);
+  const missing={...saved,terrain:{status:'incomplete',sample:()=>null}};
+  assert.ok(signalOverview(missing,true,previewPlan(missing,{add:10})).links.every(l=>l.status==='unknown'&&l.score===null));
 });
 
 test('the 3D view and advisor agree for both forest receiver locations',()=>{

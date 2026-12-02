@@ -9,6 +9,8 @@ export function linkOutcome(s,n){
 export function previewPlan(s,{add=0,position=null}={}){
  const height=Math.min(100,Math.max(.5,s.gateway.height+Number(add||0)));
  const gateway={...s.gateway,height,...(position?{lat:position.lat,lon:position.lon}:{})};
+ if(position?.siteId)gateway.siteId=position.siteId;
+ else if(position && distance(s.gateway,gateway)>=0.25)delete gateway.siteId;
  const trial={...s,gateway};
  const before=s.nodes.map(n=>linkOutcome(s,n)),after=s.nodes.map(n=>linkOutcome(trial,n));
  return {trial,before,after,moved:distance(s.gateway,gateway),height,

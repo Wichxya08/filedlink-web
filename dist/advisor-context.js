@@ -9,9 +9,11 @@ const round = number => Number.isFinite(number) ? Math.round(number*10)/10 : nul
 export const terrainCheck = a => a?.terrainStatus==='ready'&&a.minimum<0
   ? {fromReceiverM:round(a.d*a.worst.t),heightAboveGroundM:round(a.worst.surface-a.worst.terrain)} : null;
 
-export function buildBriefInput(plan, focusedNodeId, proposal, topic, locale, question = '') {
+export function buildBriefInput(savedPlan, focusedNodeId, proposal, topic, locale, question = '') {
+  const plan = proposal?.preview ? {...savedPlan,gateway:proposal.after} : savedPlan;
   const links = plan.nodes.map(node => {
-    const {analysis,status} = linkOutcome(plan,node);
+    const trial = proposal?.preview && proposal.afterLinks?.find(link=>link.node.id===node.id);
+    const {analysis,status} = trial || linkOutcome(plan,node);
     const score = estimateLinkScore(analysis,status);
     const obstruction = plan.obstacles.find(item => item.id === analysis.obstructions?.[0]?.id);
     const measured = plan.tests.filter(test => matchingTest(test,plan,node)).sort((a,b) => Date.parse(b.time)-Date.parse(a.time))[0];
