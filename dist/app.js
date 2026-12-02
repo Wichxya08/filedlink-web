@@ -7,13 +7,13 @@ import {installJourney} from './journey.js';
 import {fieldAt} from './map-links.js';
 import {installEasyFlow} from './easy-flow.js';
 import {mountSpotScore} from './spot-score-ui.js';
-import {mountSignalOverview} from './signal-overview.js?v=20261201';
-import {mountTerrainPanel} from './terrain-panel.js?v=20261130';
+import {mountSignalOverview} from './signal-overview.js?v=20261202-woodland';
+import {mountTerrainPanel} from './terrain-panel.js?v=20261202-woodland';
 import {mountObstacleMap} from './obstacle-map.js';
-import {mountForest3D} from './forest-3d.js?v=20261201';
-import {loadForestTerrain} from './forest-data.js';
-import {createPilotExample} from './field-pilot-model.js?v=20261201';
-import {formatLinkDistance,pilotLinkComparison} from './signal-overview-model.js';
+import {mountForest3D} from './forest-3d.js?v=20261202-woodland';
+import {loadForestTerrain,fieldTopoStyle,coversForestField} from './forest-data.js';
+import {createPilotExample,forestPlot} from './field-pilot-model.js?v=20261202';
+import {formatLinkDistance,pilotLayoutForPlan,pilotReceiver,pilotLinkComparison} from './signal-overview-model.js';
 import {mountAdvisor} from './advisor-ui.js';
 import {compareSites,planKey,currentChoice} from './planning.js';
 import {t, language, setLanguage} from './i18n.js';
@@ -27,17 +27,23 @@ import {newTree,orchardRows,orchardFeatures} from './orchard-model.js';
 import {mountOrchard} from './orchard-ui.js';
 import {placementFeatures,nodeTargetStatus,insideNoGo} from './placement-model.js';
 import {mountPlacementUI} from './placement-ui.js';
-const directPages=new Set(['/planner','/advisor','/data','/guide','/validation','/recommendations']);
-if(!location.hash&&directPages.has(location.pathname)){
-  history.replaceState(history.state,'',location.pathname+location.search+'#'+location.pathname.slice(1));
-}
+import {resolveEntry,demoVisit} from './demo-entry.js';
+const entry=resolveEntry(location.href);
+if(entry.href!==location.href)history.replaceState(history.state,'',entry.href);
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const optionalFont=$('#optional-font');
+if(optionalFont?.sheet)optionalFont.media='all';
+else optionalFont?.addEventListener('load',()=>{optionalFont.media='all';},{once:true});
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let pinPending=null, pendingMarker=null, mapPreview=null, focusMapOnOpen=false,targetPickNodeId='';
 const markers=[];
 let renderAdvisor=()=>{},floodMap=null,obstacleMap=null,forest3D=null,signalView,terrainPanel,radioPanel,orchardPanel,placementPanel;
+let presentationTerrain;
 function analyzedPlan(){
-  const terrain=terrainPanel?.context()??{status:'loading',revision:0};
+  let terrain=terrainPanel?.context()??{status:'loading',revision:0};
+  if(presentationTerrain&&terrain.status!=='ready'&&coversForestField(presentationTerrain.grid,state)){
+    terrain={...terrain,status:'ready',sample:presentationTerrain.sample,provenance:presentationTerrain.provenance};
+  }
   return {...state,terrain};
 }
 let currentPage;
@@ -46,16 +52,48 @@ const exampleKind=new URLSearchParams(location.search).get('example');
 const hillside=exampleKind==='hill';
 const terrainPilot=hillside||exampleKind==='forest';
 const pilot=['1','forest','hill'].includes(exampleKind)?createPilotExample(exampleKind):null;
+const woodlandDemo=exampleKind==='forest';
+let editingDemo=false;
+document.body.classList.toggle('woodland-demo',woodlandDemo);
+let demoSession,restoredDemo;
+if(woodlandDemo){
+ history.scrollRestoration='manual';
+ loadForestTerrain().then(data=>{
+   presentationTerrain=data;
+   window.dispatchEvent(new Event('terrain-updated'));
+ }).catch(()=>{});
+ try{
+  demoSession=demoVisit(history,sessionStorage,()=>crypto.randomUUID?.()??String(Date.now()));
+  restoredDemo=demoSession.read();
+  window.addEventListener('hashchange',demoSession.mark);
+ }catch{}
+}
 if(pilot&&terrainPilot&&new URLSearchParams(location.search).get('orchard')==='1'){
   const trees=orchardRows(pilot.original.origin,{rows:4,columns:7,spacing:10});
   pilot.original.trees=trees;pilot.revised.trees=structuredClone(trees);
 }
-let state=pilot?structuredClone(pilot.original):example(),undo=[],selected='gateway',tool='inspect',viewer=null,scriptPromise=null,mapReady=false,draw=[],linkId='node-1',noticeTimer;
-let storageOK=true,savedPlan=false;
+let state=pilot?structuredClone(pilot.original):forestPlot(),undo=[],selected='gateway',tool='inspect',viewer=null,scriptPromise=null,mapReady=false,draw=[],linkId='node-1',noticeTimer;
+const focusKey=KEY+'-focus',viewKey=KEY+'-view';
+let chosenLink='';
+let storageOK=true,savedPlan=false,savedView,pendingMapHeight=null;
+let highlightCrowns=woodlandDemo&&restoredDemo?.canopy===true;
+if(woodlandDemo){
+ if(restoredDemo?.plan){
+  try{const restored=structuredClone(restoredDemo.plan);validate(restored);state=restored;}catch{}
+ }
+ const id=state.nodes.some(n=>n.id===restoredDemo?.focus)?restoredDemo.focus:state.nodes[0]?.id;
+ if(id)selected=chosenLink=linkId=id;
+ if(restoredDemo?.selected&&[state.gateway,...state.nodes,...state.obstacles,...(state.trees??[])].some(n=>n.id===restoredDemo.selected))selected=restoredDemo.selected;
+ savedView=restoredDemo?.view;
+}
 if(!pilot){
  try{
   const saved=localStorage.getItem(KEY);
-  if(saved){state=validate(JSON.parse(saved));savedPlan=true;}
+  savedView=localStorage.getItem(viewKey);
+  if(saved){state=validate(JSON.parse(saved));savedPlan=true;
+    const previous=localStorage.getItem(focusKey);
+    if(state.nodes.some(n=>n.id===previous))chosenLink=linkId=previous;
+  }
   else $('#save-status').textContent='แผนเริ่มต้น · ระบบจะบันทึกเมื่อแก้ไข';
  }catch{storageOK=false;}
 }
@@ -75,6 +113,36 @@ if(pilot){
  if(pilot.kind==='forest'){
    $('#pilot-banner strong').textContent='สวนชายป่า 10 ไร่';
    $('#pilot-banner > span > span').textContent='ห้วยเขย่ง จ.กาญจนบุรี · กรอบสมมติ 200 × 80 ม.';
+   const restart=document.createElement('a');
+   restart.href='./';
+   restart.textContent='เริ่มเดโมใหม่';
+   $('#pilot-banner').append(restart);
+   const heading=document.createElement('div');
+   heading.className='demo-heading';heading.dataset.localized='';
+   heading.innerHTML='<div><h1></h1><p></p></div><div class="demo-actions"><button class="demo-edit" type="button" aria-pressed="false"></button><button class="demo-review" type="button"></button></div>';
+   $('#planner').prepend(heading);
+   const edit=heading.querySelector('.demo-edit'),review=heading.querySelector('.demo-review');
+   function labelDemo(){
+     const en=language==='en';
+     const original=state.boundary.length===pilot.original.boundary.length&&state.boundary.every((p,i)=>p.lat===pilot.original.boundary[i].lat&&p.lon===pilot.original.boundary[i].lon);
+     heading.querySelector('h1').textContent=original?(en?'10-rai forest-edge farm':'สวนชายป่า 10 ไร่'):(en?'Your demo field':'แปลงเดโมของคุณ');
+     const count=state.nodes.length;
+     const location=original?(en?'Huai Khayeng · ':'ห้วยเขย่ง · '):'';
+     heading.querySelector('p').textContent=location+(en?'1 receiver · ':'ตัวรับ 1 ตัว · ')+(en?count+' sensor'+(count===1?'':'s'):'เซ็นเซอร์ '+count+' จุด');
+     $('#pilot-banner > span').hidden=!original;
+     edit.textContent=editingDemo?(en?'Back to demo':'กลับไปดูเดโม'):(en?'Edit layout':'แก้ตำแหน่ง');
+     edit.setAttribute('aria-pressed',String(editingDemo));
+     review.textContent=count?(en?'Check signal →':'เช็กสัญญาณ →'):(en?'Add a sensor':'เพิ่มจุดวัด');
+   }
+   edit.onclick=()=>{
+     editingDemo=!editingDemo;document.body.classList.toggle('demo-editing',editingDemo);
+     if(!editingDemo)setTool('inspect');
+     labelDemo();renderMap();requestAnimationFrame(()=>{viewer?.resize();forest3D?.showField();});
+   };
+   review.onclick=()=>{if(!state.nodes.length&&!editingDemo)edit.click();reviewSignal();};
+   document.addEventListener('filedlink-languagechange',labelDemo);
+   window.addEventListener('plan-updated',labelDemo);
+   labelDemo();
  }
  if(hillside){
    $('#pilot-banner strong').textContent='แปลงซ้อมบนเขา 300 ไร่';
@@ -86,13 +154,16 @@ if(pilot){
  }
  $('#test-real').disabled=true;
  $('#test-real').closest('label').hidden=true;
- if(!hillside)$('header nav a[href="#data"]').href='./#data';
+ if(!hillside)$('header nav a[href="#data"]').href='./?plan=mine#data';
 }
 function toast(s){$('#toast').textContent=t(s);$('#toast').style.display='block';clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('#toast').style.display='none',5000);}
 window.addEventListener('filedlink-notice',event=>{if(typeof event.detail==='string')toast(event.detail);});
 function checkpoint(){undo.push(JSON.stringify(state));if(undo.length>30)undo.shift();}
+function saveDemo(){
+ if(demoSession)demoSession.write({plan:state,focus:chosenLink,selected,view:view3D?'3d':'2d',canopy:highlightCrowns});
+}
 function save(){
- if(pilot){$('#save-status').textContent='การแก้ตัวอย่างมีผลเฉพาะหน้านี้';return;}
+ if(pilot){saveDemo();$('#save-status').textContent='การแก้ตัวอย่างมีผลเฉพาะหน้านี้';return;}
  try{
   localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;savedPlan=true;
   $('#save-status').textContent='บันทึกในเครื่องนี้แล้ว · '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -101,7 +172,40 @@ function save(){
   $('#save-status').textContent='บันทึกในเครื่องไม่ได้ กรุณาเก็บไฟล์แผน';
  }
 }
-function update(){mapPreview=null;syncMapPreview();closePinMenu();save();renderUI();renderMap();window.dispatchEvent(new Event('plan-updated'));$('#candidates').innerHTML='<p class="helper">แผนเปลี่ยนแล้ว กดเปรียบเทียบเพื่อดูคำแนะนำล่าสุด</p>';}
+function update(persist=true){
+  pendingMapHeight=null;
+  if(!state.nodes.some(n=>n.id===chosenLink))chosenLink='';
+  if(currentPage==='planner'&&state.nodes.some(n=>n.id===selected))rememberLink(selected,persist);
+  mapPreview=null;syncMapPreview();closePinMenu();if(persist)save();
+  renderUI();renderMap();window.dispatchEvent(new Event('plan-updated'));
+  $('#candidates').innerHTML='<p class="helper">แผนเปลี่ยนแล้ว กดเปรียบเทียบเพื่อดูคำแนะนำล่าสุด</p>';
+}
+if(!pilot)window.addEventListener('storage',event=>{
+  if(event.storageArea!==localStorage)return;
+  if(event.key===viewKey){
+    const view=localStorage.getItem(viewKey);
+    if(view==='2d'||view==='3d')setMapView(view==='3d',true);
+    return;
+  }
+  if(event.key===focusKey){
+    const id=localStorage.getItem(focusKey);
+    if(state.nodes.some(n=>n.id===id)){
+      rememberLink(id,false);signalView?.focusNode(id);
+      if(currentPage==='planner'){selected=id;renderUI();renderMap();}
+    }
+    return;
+  }
+  if(event.key!==KEY&&event.key!==null)return;
+  try{
+    const saved=localStorage.getItem(KEY);
+    const next=saved?validate(JSON.parse(saved)):forestPlot();
+    next.mode='flat';state=normalizeExampleNames(next);savedPlan=Boolean(saved);undo=[];
+    selected=state.gateway.id;
+    const id=localStorage.getItem(focusKey);
+    if(state.nodes.some(n=>n.id===id))rememberLink(id,false);
+    update(false);
+  }catch{return;}
+});
 function item(){return [state.gateway,...state.nodes,...state.obstacles,...(state.trees??[]),...(state.receiverSites??[])].find(n=>n.id===selected);}
 function node(){return state.nodes.find(n=>n.id===linkId)||state.nodes[0];}
 function setTool(kind){
@@ -113,11 +217,28 @@ function setTool(kind){
  const help={field:'คลิกตำแหน่งสวนบนแผนที่ แล้วกดยืนยันเริ่มสวนตรงนี้',inspect:'กดแผนที่เพื่อดูคะแนนหรือเพิ่มเซนเซอร์ กดหมุดเพื่อแก้ไขหรือลบ',gateway:'กดตำแหน่งในสวนเพื่อวางตัวรับหลัก ความสูงจะคงค่าเดิม',node:'กดภายในขอบสวนเพื่อเพิ่มจุดวัดใหม่',obstacle:'กดเพิ่มสิ่งกีดขวาง แล้วแก้ความกว้างและความสูงให้ตรงของจริง',tree:'คลิกแผนที่เพื่อเพิ่มต้นไม้ แล้วปรับขนาดพุ่มให้ตรงที่สำรวจ',boundary:'กดอย่างน้อย 3 มุมรอบสวน อย่าให้เส้นไขว้กัน แล้วกดบันทึกขอบสวน','no-go':'วาดอย่างน้อย 3 มุมรอบเขตห้ามติดตั้ง แล้วกดบันทึกพื้นที่',site:'คลิกตำแหน่งที่อาจติดตั้งตัวรับ จากนั้นกรอกไฟ อินเทอร์เน็ต และทางเข้า',target:'คลิกตำแหน่งหัววัดที่ต้องการ แล้วตรวจว่าสายถึง',move:'เลือกอุปกรณ์จากรายการ แล้วกดตำแหน่งใหม่'};
  $('#tool-help').textContent=t(help[kind]||'');
 }
-function setLinkFocus(id){
+function rememberLink(id,persist=true){
+  if(!state.nodes.some(n=>n.id===id))return;
   if(id!==linkId){mapPreview=null;syncMapPreview();}
-  linkId=id;
+  const changed=id!==chosenLink;
+  chosenLink=linkId=id;
+  if(changed&&persist)saveDemo();
+  if(changed&&persist&&!pilot){try{localStorage.setItem(focusKey,id);}catch{}}
+  if(changed)forest3D?.focusNode(id);
 }
-function select(id){closePinMenu();selected=id;if(state.nodes.some(n=>n.id===id))setLinkFocus(id);renderUI();refreshGeometry();}
+function setLinkFocus(id){
+  rememberLink(id);
+  signalView?.focusNode(id);
+}
+function select(id){
+ closePinMenu();selected=id;
+ if(state.nodes.some(n=>n.id===id))setLinkFocus(id);
+ for(const marker of markers){
+  const button=marker.getElement();
+  button.classList.toggle('selected',button.dataset.planId===id);
+ }
+ saveDemo();renderUI();refreshGeometry();
+}
 function renderUI(){
  const n=item()||state.gateway;
  selected=n.id;
@@ -207,9 +328,16 @@ const MAP_STYLES={
   clean:'https://tiles.openfreemap.org/styles/dark',
   original:'https://tiles.openfreemap.org/styles/liberty',
 };
+if(woodlandDemo){
+ const palette=$('#map-palette');
+ const option=new Option('ภูมิประเทศแปลงเดโม','field');
+ palette.prepend(option);palette.value='field';
+}
 const OBSTACLE_3D='field-obstacles-3d';
 const BUILDING_3D='basemap-buildings-3d';
-let view3D=terrainPilot&&new URLSearchParams(location.search).get('view')==='3d';
+const requestedView=new URLSearchParams(location.search).get('view');
+const initialView=requestedView==='3d'||requestedView==='2d'?requestedView:savedView;
+let view3D=initialView==='3d'||(initialView!=='2d'&&(terrainPilot||!pilot&&(!savedPlan||distance(state.origin,forestPlot().origin)<500)));
 let nativeBuildingLayers=[];
 let applyPlannerLabels=()=>{};
 const lngLat=p=>[p.lon,p.lat];
@@ -252,13 +380,16 @@ function setupBuildingLayer(){
     },
   },labels);
 }
-function setMapView(is3D,animate=true){
+function setMapView(is3D,animate=true,persist=false){
   view3D=is3D;
+  if(persist)saveDemo();
+  if(persist&&!pilot){try{localStorage.setItem(viewKey,is3D?'3d':'2d');}catch{}}
   $('#view-2d').setAttribute('aria-pressed',String(!is3D));
   $('#view-3d').setAttribute('aria-pressed',String(is3D));
   $('#map-3d-note').hidden=!is3D;
   syncViewLayers();
   forest3D?.setView(is3D);
+  signalView?.setView(is3D);
   if(!viewer)return;
   if(is3D){
     viewer.dragRotate.enable();
@@ -269,12 +400,34 @@ function setMapView(is3D,animate=true){
     viewer.touchPitch.disable();
     viewer.touchZoomRotate.disableRotation();
   }
+  if(is3D&&woodlandDemo&&mapReady&&forest3D?.showField())return;
   viewer.easeTo({pitch:is3D?52:0,bearing:is3D?-20:0,duration:animate?550:0});
 }
-function mapStyle(){
-  return $('#base-map').checked ? MAP_STYLES[$('#map-palette').value] : {
+function localMapStyle(){
+  return {
     version:8,sources:{},layers:[{id:'empty',type:'background',paint:{'background-color':$('#map-palette').value==='clean'?'#171b2d':'#d8e7d6'}}],
   };
+}
+function mapStyle(){
+ if(!$('#base-map').checked)return localMapStyle();
+ return $('#map-palette').value==='field'?fieldTopoStyle():MAP_STYLES[$('#map-palette').value];
+}
+function baseCredit(){
+ const credit=$('.map-attribution');
+ const local=$('#map-palette').value==='field';
+ credit.hidden=!$('#base-map').checked;
+ credit.firstElementChild.hidden=local;
+ let topo=credit.querySelector('.topo-credit');
+ if(local&&!topo){
+  topo=document.createElement('span');topo.className='topo-credit';
+  topo.textContent='เส้นชั้นความสูงทุก 10 ม. · GEM-15 / Google';
+  credit.append(topo);
+ }
+ if(topo)topo.hidden=!local;
+}
+function setCanopy(value){
+ highlightCrowns=value;saveDemo();
+ forest3D?.refreshCanopy();signalView?.refreshCanopy();
 }
 function showMapError(){
   $('#map-loading').hidden=true;
@@ -304,20 +457,29 @@ async function startMap(){
     const map=new window.maplibregl.Map({container:'map',style:mapStyle(),center:lngLat(state.gateway),zoom:15,
       maxZoom:20,renderWorldCopies:false,attributionControl:{compact:true}});
     viewer=map;
-    const timeout=setTimeout(()=>{if(viewer===map&&!mapReady)showMapError();},12000);
-    map.on('error',()=>{
-      if(!mapReady)$('#tile-status').textContent=t('โหลดแผนที่ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ต');
+    let localFallback=false;
+    function openFieldLayers(){
+      if(viewer!==map||mapReady||localFallback)return;
+      localFallback=true;
+      map.setStyle(localMapStyle(),{diff:false});
+    }
+    const timeout=setTimeout(openFieldLayers,5000);
+    map.on('error',event=>{
+      if(!mapReady&&!event.sourceId)openFieldLayers();
     });
     map.on('style.load',()=>{
       clearTimeout(timeout);
       if(viewer!==map)return;
       mapReady=true;
-      $('#map-loading').hidden=true;$('#map-failure').hidden=true;$('#tile-status').textContent='';
+      baseCredit();
+      $('#map-loading').hidden=true;$('#map-failure').hidden=true;
+      $('#tile-status').textContent=localFallback?t('กำลังแสดงแผนของคุณบนพื้นแผนที่สำรอง'):'';
+      localFallback=false;
       applyPlannerLabels=localizeMap(map);
       applyPlannerLabels();
       setupBuildingLayer();renderMap();syncViewLayers();floodMap?.restore();obstacleMap?.restore();forest3D?.restore();
     });
-    map.once('load',()=>{if(focusMapOnOpen)fitFocused();else fit();floodMap?.refresh();});
+    map.once('load',()=>{if(focusMapOnOpen)fitFocused();else if(!forest3D?.hasFramed())fit();floodMap?.refresh();});
     const resizeObserver=new ResizeObserver(()=>{if(!$('#planner').hidden)map.resize();});
     resizeObserver.observe($('#map'));
     map.once('remove',()=>resizeObserver.disconnect());
@@ -331,6 +493,7 @@ async function startMap(){
   }catch{scriptPromise=null;showMapError();toast('เปิดแผนที่ไม่ได้ แต่ยังแก้พิกัดและเก็บไฟล์แผนได้');}
 }
 function changeMapStyle(){
+  signalView?.setBasemap();
   if(!viewer)return;
   mapReady=false;
   viewer.setStyle(mapStyle(),{diff:false});
@@ -395,9 +558,9 @@ function renderMap(){
     const button=document.createElement('button');
     button.type='button';button.className='hud-pin '+(index?'hud-pin-node':'hud-pin-receiver');
     button.classList.toggle('selected',n.id===selected);
-    button.textContent=index?String(index):'⌂';
+    button.textContent=index?String(index):'⌂';button.dataset.planId=n.id;
     button.title=t(n.name);button.setAttribute('aria-label',t(n.name));
-    const marker=new window.maplibregl.Marker({element:button,anchor:'center',draggable:true}).setLngLat(lngLat(n)).addTo(viewer);
+    const marker=new window.maplibregl.Marker({element:button,anchor:'center',draggable:!woodlandDemo||editingDemo,opacityWhenCovered:'.94'}).setLngLat(lngLat(n)).addTo(viewer);
     markers.push(marker);
     let draggedAt=0;
     button.addEventListener('click',event=>{
@@ -405,7 +568,8 @@ function renderMap(){
       if(Date.now()-draggedAt<350)return;
       if(floodMap?.isInspecting()){floodMap.inspect(n);return;}
       if(tool!=='inspect'){clickMap(n);return;}
-      select(n.id);showPinMenu(item(),true);
+      select(n.id);
+      if(!woodlandDemo||editingDemo)showPinMenu(item(),true);
     });
     marker.on('dragstart',()=>closePinMenu());
     marker.on('dragend',()=>{
@@ -440,7 +604,7 @@ function fitFocused(){
   viewer.fitBounds(bounds,{padding:58,maxZoom:18,pitch:viewer.getPitch(),bearing:viewer.getBearing(),duration:0});
 }
 function showAdviceOnMap(id,preview=null){
-  linkId=id;selected=id;mapPreview=preview;focusMapOnOpen=true;
+  setLinkFocus(id);selected=id;mapPreview=preview;focusMapOnOpen=true;
   syncMapPreview();renderUI();
   location.hash='planner';
 }
@@ -509,7 +673,19 @@ function route(event){
  const hash=location.hash.slice(1)||'home';
  const page=Object.hasOwn(pageTitles,hash)?hash:hash.startsWith('guide-')?'guide':'home';
  const changed=page!==currentPage;
+ if(page==='advisor'&&currentPage==='planner'&&!chosenLink){
+   const id=forest3D?.getFocusedNode()||node()?.id;
+   if(id)rememberLink(id);
+ }
+ if(page==='planner'&&currentPage==='advisor'&&state.nodes.some(n=>n.id===chosenLink)){
+   selected=chosenLink;renderUI();
+ }
  currentPage=page;
+ if(woodlandDemo){
+   const banner=$('#pilot-banner');
+   if(page==='planner')$('.planner-stage').after(banner);
+   else $('.header').after(banner);
+ }
  document.body.classList.toggle('map-workspace',page==='planner');
  $$('.page').forEach(element=>element.hidden=element.id!==page);
  $$('.header a[href]').forEach(link=>{
@@ -537,7 +713,7 @@ $('.skip').addEventListener('click',event=>{
 });
 document.addEventListener('filedlink-languagechange',setPageTitle);
 function download(name,data,type){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-$$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#link-select').onchange=e=>{linkId=e.target.value;renderProfile();};$('#item-form').onsubmit=e=>{e.preventDefault();const n=item();const lat=Number($('#item-lat').value),lon=Number($('#item-lon').value),height=Number($('#item-height').value);const name=$('#item-name').value.trim();if(!name)return toast('กรุณาตั้งชื่อจุดนี้');if(n===state.gateway&&insideNoGo({lat,lon},state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));checkpoint();Object.assign(n,{lat,lon,height,name});if(state.obstacles.includes(n))Object.assign(n,{width:Number($('#item-width').value),category:$('#item-category').value});if(state.trees?.some(tree=>tree.id===n.id))Object.assign(n,orchardPanel.readFields());if(state.nodes.some(node=>node.id===n.id)||state.receiverSites.some(site=>site.id===n.id))Object.assign(n,placementPanel.readFields(n));if(state.receiverSites.includes(n)&&state.gateway.siteId===n.id)Object.assign(state.gateway,{lat:n.lat,lon:n.lon,height:n.height});try{validate(state);}catch(err){state=JSON.parse(undo.pop());return toast(err.message);}if(!inside(n,state.boundary))toast('จุดนี้อยู่นอกสวน กรุณาปรับขอบสวนหรือย้ายจุด');update();};
+$$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#link-select').onchange=e=>{setLinkFocus(e.target.value);renderProfile();};$('#item-form').onsubmit=e=>{e.preventDefault();const n=item();const lat=Number($('#item-lat').value),lon=Number($('#item-lon').value),height=Number($('#item-height').value);const name=$('#item-name').value.trim();if(!name)return toast('กรุณาตั้งชื่อจุดนี้');if(n===state.gateway&&insideNoGo({lat,lon},state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));checkpoint();Object.assign(n,{lat,lon,height,name});if(state.obstacles.includes(n))Object.assign(n,{width:Number($('#item-width').value),category:$('#item-category').value});if(state.trees?.some(tree=>tree.id===n.id))Object.assign(n,orchardPanel.readFields());if(state.nodes.some(node=>node.id===n.id)||state.receiverSites.some(site=>site.id===n.id))Object.assign(n,placementPanel.readFields(n));if(state.receiverSites.includes(n)&&state.gateway.siteId===n.id)Object.assign(state.gateway,{lat:n.lat,lon:n.lon,height:n.height});try{validate(state);}catch(err){state=JSON.parse(undo.pop());return toast(err.message);}if(!inside(n,state.boundary))toast('จุดนี้อยู่นอกสวน กรุณาปรับขอบสวนหรือย้ายจุด');update();};
 function deleteSelectedPin(){
   const target=item();
   if(!target||target===state.gateway)return;
@@ -572,9 +748,9 @@ $('#fly').onclick=()=>{
   if(!viewer)return toast('รอแผนที่โหลดสักครู่ แล้วลองอีกครั้ง');
   viewer.flyTo({center:[lon,lat],zoom:15,duration:900});
 };
-$('#home-view').onclick=fit;
-$('#view-2d').onclick=()=>setMapView(false);
-$('#view-3d').onclick=()=>setMapView(true);
+$('#home-view').onclick=()=>{if(!forest3D?.showField())fit();};
+$('#view-2d').onclick=()=>setMapView(false,true,true);
+$('#view-3d').onclick=()=>setMapView(true,true,true);
 $('#retry-map').onclick=()=>{markers.splice(0).forEach(m=>m.remove());viewer?.remove();viewer=null;mapReady=false;startMap();};
 function renderChoice(){
 const c=currentChoice(analyzedPlan()),box=$('#chosen-plan');
@@ -628,7 +804,7 @@ $('#map-clear-nodes').onclick=()=>{
 $('#map-load-example').onclick=()=>{
   checkpoint();
   const tests=state.tests;
- state=normalizeExampleNames(pilot?structuredClone(pilot.original):example());
+ state=normalizeExampleNames(pilot?structuredClone(pilot.original):forestPlot());
   state.mode='flat';
   state.tests=tests;
   selected=state.gateway.id;
@@ -659,17 +835,14 @@ renderMapReview();
 
 let guidedTest='';
 function activePilotLayout(){
- if(!pilot)return '';
- const key=planKey(state);
- return ['original','revised'].find(layout=>planKey(pilot[layout])===key)||'';
+ return pilotLayoutForPlan(pilot,state);
 }
 function selectPilotLayout(layout){
- if(!pilot||activePilotLayout()===layout)return;
+ const current=activePilotLayout();
+ if(!current||current===layout)return;
  checkpoint();
- const tests=state.tests;
- state=structuredClone(pilot[layout]);
- state.tests=tests;
- selected=state.gateway.id;
+ state.gateway=pilotReceiver(pilot,state,current,layout);
+ state.choice=null;
  update();
 }
 function renderFieldTest(){
@@ -824,7 +997,7 @@ function openPlacementOptions(id){
 const visualAdvice=mountVisualAdvice({
  getState:analyzedPlan,
  getFocus:()=>signalView?.getFocusedNode()||linkId,
- setFocus:id=>{setLinkFocus(id);signalView?.focusNode(id);},
+ setFocus:setLinkFocus,
  showOnMap:showAdviceOnMap,
  applyGateway:gateway=>{checkpoint();state.gateway={...gateway};state.choice=null;update();toast('ปรับแผนแล้ว กดย้อนกลับบนแผนที่ได้');},
  recordTest:id=>{signalView?.focusNode(id);openFieldTest(id);},
@@ -836,11 +1009,14 @@ const visualAdvice=mountVisualAdvice({
 });
 signalView=mountSignalOverview({
  getPlan:analyzedPlan,
+ getSelection:()=>chosenLink,
+ onSelect:rememberLink,
+ getView:()=>view3D,
+ setView:is3D=>setMapView(is3D,false,true),
  loadRenderer:loadMapRenderer,
- mapStyle:MAP_STYLES.original,
+ mapStyle, getCanopy:()=>highlightCrowns, setCanopy,
  localizeMap,
   pilot:pilot?{...pilot,layout:activePilotLayout,select:selectPilotLayout}:null,
-  openForest:terrainPilot?()=>setMapView(true):null,
   recordTest:openFieldTest,
  openOptions:openPlacementOptions,
 });
@@ -848,7 +1024,7 @@ $('#pin-advice').onclick=()=>signalView.focusNode(linkId);
 visualAdvice.syncFocus();
 terrainPanel=mountTerrainPanel({
  getState:()=>state,
- loadLocalTerrain:terrainPilot?loadForestTerrain:undefined,
+ loadLocalTerrain:loadForestTerrain,
  getFocus:signalView.getFocusedNode,
  onSelect:signalView.focusNode,
  getPreview:visualAdvice.getPreview,
@@ -869,7 +1045,7 @@ mountPlanAI({
    const layout=activePilotLayout();
    if(pilot&&layout){
      const terrain=terrainPanel.context();
-     const pair=pilotLinkComparison(pilot,terrain);
+     const pair=pilotLinkComparison(pilot,terrain,state);
      if(pair)return {...pair,displayedLayout:layout};
    }
    const r=visualAdvice.getRecommendation();
@@ -930,15 +1106,21 @@ mountFarmScenarios();
 
 floodMap=mountFloodMap({getViewer:()=>viewer,home:fit,closeMenu:closePinMenu});
 obstacleMap=mountObstacleMap({getViewer:()=>viewer,prepareInspection:()=>setTool('inspect')});
-if(terrainPilot){
-  forest3D=mountForest3D({getMap:()=>viewer,getPlan:()=>state,prepareInspection:()=>setTool('inspect'),hillside});
-  forest3D.setView(view3D);
-}
+forest3D=mountForest3D({getMap:()=>viewer,getPlan:()=>state,prepareInspection:()=>setTool('inspect'),hillside,
+  exampleKind:pilot?.kind,getFocus:()=>chosenLink,onSelect:select,onReview:reviewSignal,
+  getCanopy:()=>highlightCrowns,setCanopy,onHeightTrial:value=>{pendingMapHeight=value;}});
+forest3D.setView(view3D);
+window.addEventListener('hashchange',()=>{
+  if(location.hash==='#advisor'&&pendingMapHeight!==null){
+    const height=pendingMapHeight;pendingMapHeight=null;
+    visualAdvice.useMapHeight(height);
+  }
+});
 
 let sensorModule;
 function loadSensorPage() {
   if (location.hash !== '#data' || sensorModule) return;
-  if (pilot && !hillside) { location.replace('./#data'); return; }
+  if (pilot && !hillside) { location.replace('./?plan=mine#data'); return; }
   const root = document.getElementById('data');
   root.textContent = language === 'en' ? 'Opening sensor dashboard…' : 'กำลังเปิดหน้าข้อมูลเซนเซอร์…';
   sensorModule = import('./sensor-page.js?v=20261130-readings').then(module => module.mountSensorPage(root,{hillside})).catch(() => {

@@ -2,6 +2,10 @@
 
 Plan a LoRa sensor installation, inspect terrain in 3D, compare receiver sites and check readings from the same field dashboard. The interface supports Thai and English.
 
+เปิด [แปลงเดโม](http://localhost:5180/) เพื่อดูขอบสวน 10 ไร่ ตัวรับหนึ่งตัว และเซ็นเซอร์สามจุดในมุม 3D กด **เน้นเรือนยอด** เพื่อดูพุ่มต้นไม้ เลือกหมุดแล้วกด **เช็กสัญญาณ** เพื่อดูผลของจุดนั้น ปุ่ม **เริ่มเดโมใหม่** คืนแปลงตัวอย่าง ส่วน **กลับไปแผนของฉัน** เปิดงานที่บันทึกไว้ในเครื่อง
+
+The default farm uses bundled elevations, contour lines and representative tree crowns for Huai Khayeng. The planner and Check signal share the active layout. Demo edits survive a refresh in the same visit. To open a saved personal field directly, use [My plan](http://localhost:5180/?plan=mine#planner).
+
 ## เปิดบนคอม Windows
 
 1. ติดตั้ง **Node.js 22.12 ขึ้นไป** ถ้าเครื่องยังไม่มี

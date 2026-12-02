@@ -161,7 +161,15 @@ export function mountVisualAdvice({getState,getFocus,setFocus,showOnMap,applyGat
  window.addEventListener('signal-focus',syncFocus);
  document.addEventListener('filedlink-languagechange',()=>{if(location.hash==='#advisor')render();});
  if(location.hash==='#advisor')render();
- return {render,syncFocus,getPreview:()=>preview,getRecommendation:()=>recommendation,setHeight(value){
+ return {render,syncFocus,getPreview:()=>preview,getRecommendation:()=>recommendation,
+ useMapHeight(value){
+  const slider=root.querySelector('#vs-height');
+  if(!slider)return;
+  slider.value=String(value);add=Number(slider.value);move=false;
+  root.querySelector('#vs-move').checked=false;
+  paint();
+ },
+ setHeight(value){
   const slider=root.querySelector('#vs-height');
   if(!slider)return;
   slider.value=value;

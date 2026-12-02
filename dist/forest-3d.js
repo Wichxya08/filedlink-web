@@ -1,7 +1,9 @@
-import {language} from './i18n.js';
-import {forestCells,forestFeatures,forestLinks,forestVegetationFeatures} from './forest-3d-model.js?v=20261201';
-import {addVegetationLayers} from './vegetation-layers.js';
-import {forestTerrainSource,loadForestCover,loadForestTerrain} from './forest-data.js';
+import {language,t} from './i18n.js';
+import {formatLinkDistance} from './signal-overview-model.js';
+import {forestCells,forestFeatures,forestLinks,forestVegetationFeatures,woodlandViewpoint} from './forest-3d-model.js';
+import {addVegetationLayers,emphasizeCanopy} from './vegetation-layers.js';
+import {showTreeModels} from './tree-mesh.js';
+import {coversForestField,forestRelief,regionalTerrain,forestTerrainSource,loadForestCover,loadForestTerrain,woodlandFrame} from './forest-data.js';
 
 const L=(th,en)=>language==='en'?en:th;
 const metres=value=>Number.isFinite(value)
@@ -17,18 +19,19 @@ const labels=()=>({
 const colors={blocked:'#b9294f',tight:'#bb6d0a',clear:'#17765e',weak:'#bb6d0a',unknown:'#777386'};
 const DEM='forest-demo-dem', DATA='forest-demo-features';
 const LAYERS=['forest-demo-shade','forest-demo-canopy','forest-demo-shrub','forest-demo-masts','forest-demo-routes','forest-demo-issue','forest-demo-cover'];
-const TERRAIN_EXAGGERATION=2.4;
+const TERRAIN_EXAGGERATION=forestRelief;
+const REGIONAL='field-regional-dem';
 const GEM='https://developers.google.com/earth-engine/datasets/catalog/projects_climate-and-sustainability_assets_gem-15_v1';
 const earth='https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_SATELLITE_EMBEDDING_V1_ANNUAL';
-export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false}){
+export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,exampleKind,getFocus,onSelect,onHeightTrial,onReview,getCanopy,setCanopy}){
   const planner=document.querySelector('#planner');
   const toolbar=document.createElement('div');
   toolbar.className='forest-map-toolbar';toolbar.dataset.localized='';toolbar.hidden=true;
-  toolbar.innerHTML='<span role="status"></span><button class="button small forest-inspection-toggle" type="button"></button><button class="button small forest-results" type="button"></button>';
+  toolbar.innerHTML='<span role="status"></span><button class="button small forest-closeup" type="button"></button><button class="button small forest-canopy" type="button"></button><button class="button small forest-inspection-toggle" type="button"></button><button class="button small forest-results" type="button"></button>';
   document.querySelector('.map-bar').after(toolbar);
   const legend=document.createElement('details');
   legend.className='forest-map-legend';legend.hidden=true;
-  legend.open=window.matchMedia('(min-width: 760px)').matches;
+  legend.open=false;
   legend.innerHTML='<summary></summary><div class="forest-legend-body"></div>';
   document.querySelector('#map-wrap').append(legend);
   const panel=document.createElement('section');
@@ -50,31 +53,65 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
       <p class="forest-study-point" aria-live="polite"></p>
       <p class="forest-study-method"></p>
     </div>`;
-  document.querySelector('.planner-stage').after(panel);
+  (planner.querySelector('#pilot-banner')||planner.querySelector('.planner-stage')).after(panel);
   const $=selector=>panel.querySelector(selector);
+  const sensorChoices=$('.forest-study-links');
+  if(exampleKind==='forest'){
+    sensorChoices.classList.add('demo-sensor-choices');
+    document.querySelector('#map-wrap').after(sensorChoices);
+  }
   const note=document.querySelector('#map-3d-note');
   note.dataset.localized='';
-  let enabled=false,data,request,error=false,links=[],cells,vegetation=[],focus='',extra=0,inspecting=true,point;
-  let frameExample=new URLSearchParams(location.search).get('view')==='3d';
-  toolbar.querySelector('.forest-results').onclick=()=>{
-    panel.scrollIntoView({block:'start'});
-    $('.forest-study-links button[aria-pressed="true"]')?.focus({preventScroll:true});
+  const exampleLink=document.createElement('a');
+  exampleLink.className='forest-example-link';exampleLink.dataset.localized='';
+  exampleLink.href='./?example=forest&view=3d#planner';
+  note.after(exampleLink);
+  let enabled=false,data,request,error=false,links=[],baselineLinks=[],cells,vegetation=[],focus='',extra=0,inspecting=false,point;
+  let covered=false,cellKey='',woodlandPoint,treeCount=0,needsFrame=true,vegetationSource,hadMesh;
+  let cameraMap,pendingCamera;
+  toolbar.querySelector('.forest-closeup').onclick=()=>{
+    const map=getMap();
+    if(!map||!woodlandPoint)return;
+    aimAt(map,woodlandPoint,19.15,58,-120);
+    document.querySelector('#map-wrap').scrollIntoView({block:'center'});
   };
+  toolbar.querySelector('.forest-results').onclick=onReview;
+  toolbar.querySelector('.forest-canopy').onclick=()=>setCanopy(!getCanopy());
 
   function visibility(map,id,on){
     if(map.getLayer(id))map.setLayoutProperty(id,'visibility',on?'visible':'none');
   }
 
   function frame(map,p){
-    map.jumpTo({center:[p.lon,p.lat],zoom:17.35,pitch:62,bearing:-24,
-      elevation:data.sample(p)?.ground??0});
+    aimAt(map,p,17.35,55,-100);
+  }
+
+  function aimAt(map,p,zoom,pitch,bearing){
+    const center=[p.lon,p.lat],ground=map.queryTerrainElevation(center);
+    const options={center,zoom,pitch,bearing};
+    pendingCamera=ground>0?undefined:options;
+    map.jumpTo({...options,elevation:ground||((p.ground??data.sample(p)?.ground??0)*forestRelief)});
   }
 
   function restore(){
     const map=getMap();
     if(!map?.getSource('field-plan'))return;
-    if(!enabled||!data){
-      if(map.getTerrain()?.source===DEM)map.setTerrain(null);
+    if(cameraMap!==map){
+      cameraMap=map;
+      map.on('movestart',event=>{if(event.originalEvent)pendingCamera=undefined;});
+      map.on('sourcedata',event=>{
+        if(event.sourceId!==DEM||!pendingCamera||!enabled||planner.hidden)return;
+        const elevation=map.queryTerrainElevation(pendingCamera.center);
+        if(elevation>0){const options=pendingCamera;pendingCamera=undefined;map.jumpTo({...options,elevation});}
+      });
+    }
+    if(!enabled||!data||!covered){
+      pendingCamera=undefined;
+      showTreeModels(map,'forest-plant-mesh','field-links',[],false,forestRelief);
+      if(enabled&&data&&!covered){
+        if(!map.getSource(REGIONAL))map.addSource(REGIONAL,regionalTerrain);
+        if(map.getTerrain()?.source!==REGIONAL)map.setTerrain({source:REGIONAL,exaggeration:1});
+      }else if([DEM,REGIONAL].includes(map.getTerrain()?.source))map.setTerrain(null);
       for(const layer of LAYERS)visibility(map,layer,false);
       visibility(map,'field-links',true);
       visibility(map,'field-obstacles-3d',enabled);
@@ -84,26 +121,22 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
     if(!map.getSource(DEM))map.addSource(DEM,forestTerrainSource(grid));
     if(map.getTerrain()?.source!==DEM){
       map.setTerrain({source:DEM,exaggeration:TERRAIN_EXAGGERATION});
-      if(frameExample){
-        frameExample=false;
-        map.once('idle',()=>{
-          if(!enabled||map!==getMap()||point)return;
-          const corners=getPlan().boundary;
-          const lons=corners.map(p=>p.lon),lats=corners.map(p=>p.lat);
-          map.fitBounds([[Math.min(...lons),Math.min(...lats)],[Math.max(...lons),Math.max(...lats)]],
-            {pitch:60,bearing:-20,padding:55,maxZoom:hillside?15.2:16.8,duration:0});
-        });
-      }
     }
-    const features=forestFeatures(getPlan(),links,vegetation,focus);
+    if(needsFrame&&!planner.hidden)frameField();
+    const mesh=showTreeModels(map,'forest-plant-mesh','field-links',cells.points,true,forestRelief,getCanopy());
+    if(hadMesh!==mesh||!vegetation){vegetation=mesh?cells.patches:forestVegetationFeatures(cells);vegetationSource=undefined;hadMesh=mesh;}
+    const features=forestFeatures(getPlan(),links,[],focus);
     const source=map.getSource(DATA);
     if(source)source.setData(features);
     else{
       map.addSource(DATA,{type:'geojson',data:features});
-      map.addLayer({id:LAYERS[0],type:'hillshade',source:DEM,paint:{'hillshade-exaggeration':.9,
+      map.addSource('forest-dem-shading',forestTerrainSource(grid));
+      map.addLayer({id:LAYERS[0],type:'hillshade',source:'forest-dem-shading',paint:{'hillshade-exaggeration':.62,
         'hillshade-shadow-color':'#284c35','hillshade-highlight-color':'#fff8dd'}},'field-area');
       const kind=value=>['==',['get','kind'],value];
-      addVegetationLayers(map,'forest-demo',DATA,'field-links');
+      map.addSource('forest-tree-models',{type:'geojson',data:{type:'FeatureCollection',features:vegetation},maxzoom:18,tolerance:.15});
+      addVegetationLayers(map,'forest-demo','forest-tree-models','field-links');
+      vegetationSource=map.getSource('forest-tree-models');
       map.addLayer({id:LAYERS[3],type:'fill-extrusion',source:DATA,filter:['in',['get','kind'],['literal',['gateway','node']]],paint:{
         'fill-extrusion-color':['case',kind('gateway'),'#d7a333','#6958bf'],
         'fill-extrusion-height':['get','height'],'fill-extrusion-opacity':.94,
@@ -116,13 +149,43 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
         'circle-color':colors.blocked,'circle-radius':7,'circle-stroke-width':2,'circle-stroke-color':'#fff8ee',
       }});
     }
-    for(const layer of LAYERS)visibility(map,layer,true);
+    if(vegetationSource!==map.getSource('forest-tree-models')){
+      vegetationSource=map.getSource('forest-tree-models');
+      vegetationSource.setData({type:'FeatureCollection',features:vegetation});
+    }
+    for(const layer of LAYERS)visibility(map,layer,!mesh||!['forest-demo-canopy','forest-demo-shrub'].includes(layer));
+    emphasizeCanopy(map,'forest-demo',getCanopy());
     visibility(map,'field-links',false);
     visibility(map,'field-obstacles-3d',true);
   }
 
+  function frameField(force=false){
+    const map=getMap();
+    if(!enabled||!covered||!map?.getSource('field-plan')||(!needsFrame&&!force)||planner.hidden)return false;
+    needsFrame=false;
+    map.resize();
+    if(exampleKind==='forest'){
+      const camera=woodlandFrame(map,getPlan());
+      if(!camera)return false;
+      aimAt(map,{lon:camera.center[0],lat:camera.center[1]},camera.zoom,camera.pitch,camera.bearing);
+      return true;
+    }
+    const bounds=new window.maplibregl.LngLatBounds();
+    getPlan().boundary.forEach(p=>bounds.extend([p.lon,p.lat]));
+    const bearing=160;
+    const camera=map.cameraForBounds(bounds,{bearing,padding:{left:36,right:36,top:30,bottom:70},maxZoom:hillside?16.2:17.8});
+    if(!camera)return false;
+    aimAt(map,{lat:camera.center.lat,lon:camera.center.lng},camera.zoom-.12,46,bearing);
+    return true;
+  }
+
   function drawPoint(){
     const readout=toolbar.querySelector('span');
+    toolbar.classList.toggle('has-height-trial',extra>0);
+    if(extra>0&&!inspecting){
+      readout.textContent=L('ทดลองเพิ่มความสูงเสา ','Mast height preview +')+metres(extra);
+      return;
+    }
     if(!point||!data){
       $('.forest-study-point').textContent=inspecting
         ?L('แตะพื้นแผนที่เพื่ออ่านระดับพื้นและระดับผิวตรงจุดนั้น','Tap the terrain to read ground and surface elevation.')
@@ -151,9 +214,10 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
     if(!link)return;
     const {profile,status,treeMeters,coverMeters}=link;
     box.dataset.status=status;
-    box.querySelector('h3').textContent=L(`จุดวัด ${link.index+1} · ` ,`Sensor ${link.index+1} · `)+labels()[status];
+    box.querySelector('h3').textContent=(extra>0?L('ผลทดลอง · ','Preview · '):'')+t(link.node.name)+' · '+labels()[status];
     $('.forest-study-numbers').textContent=[
-      L(`ระยะ ${metres(profile.d)}`,`Distance ${metres(profile.d)}`),
+      L('ระยะจากตัวรับ ','From receiver ')+formatLinkDistance(profile.d,language),
+      link.score?L('คะแนนประเมิน ','Estimated score ')+link.score.value+'/10':'',
       profile.nodeElevationKnown?L(`ระดับพื้นจุดวัด ${metres(profile.nodeGround)}`,`Sensor ground ${metres(profile.nodeGround)}`):'',
       coverMeters>0?L(`แนวผ่านกลุ่มต้นไม้ประมาณ ${metres(treeMeters)} (จำแนกได้ ${metres(coverMeters)})`,
         `Approx. ${metres(treeMeters)} of tree cover (${metres(coverMeters)} classified)`):'',
@@ -178,8 +242,11 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
   }
 
   function render(){
-    panel.hidden=!enabled;
-    const active=enabled&&Boolean(data),inspect=active&&inspecting;
+    exampleLink.textContent=L('ลองดูสวนชายป่าพร้อมต้นไม้ 3D →','Explore the woodland in 3D →');
+    exampleLink.hidden=Boolean(exampleKind||covered);
+    panel.hidden=!enabled||Boolean(data&&!covered);
+    const active=enabled&&covered&&Boolean(cells),inspect=active&&inspecting;
+    sensorChoices.hidden=!active;
     const resized=planner.hasAttribute('data-forest-active')!==active||planner.hasAttribute('data-forest-inspecting')!==inspect;
     toolbar.hidden=!active;
     legend.hidden=!active;
@@ -188,7 +255,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
     if(resized)requestAnimationFrame(()=>getMap()?.resize());
     if(!enabled){note.hidden=true;return;}
     note.hidden=false;
-    note.textContent=data&&!cells?.insideCells?L('นอกขอบเขตข้อมูลภูมิประเทศตัวอย่าง','Outside the example elevation coverage.'):data
+    note.textContent=data&&!covered?L('ภูมิประเทศ 3D · นอกขอบเขตข้อมูลแนวไม้ตัวอย่าง','3D terrain · Outside the example tree-cover area.'):data
       ?L(`ระดับพื้น ${metres(cells?.min)}–${metres(cells?.max)} · สีเขียวเข้มคือแนวไม้ สีเขียวอ่อนคือพืชเตี้ย/พุ่มไม้ที่เป็นไปได้ · ภาพขยาย ${TERRAIN_EXAGGERATION}×`,
         `Ground ${metres(cells?.min)}–${metres(cells?.max)} · dark green is estimated tree cover; light green is low vegetation/possible shrubs · visual relief ${TERRAIN_EXAGGERATION}×`)
       :error?L('เปิดข้อมูลภูมิประเทศ 3D ไม่สำเร็จ','3D terrain data unavailable')
@@ -198,12 +265,13 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
       : L('ทดสอบวาง LoRa ในสวนชายป่า','Forest LoRa placement test');
     $('.forest-study-head p').textContent=hillside
       ? L('ห้วยเขย่ง กาญจนบุรี · แปลงซ้อม 300 ไร่','Huai Khayeng, Kanchanaburi · 300-rai practice plot')
-      : L('ห้วยเขย่ง กาญจนบุรี · แปลงตัวอย่าง 10 ไร่','Huai Khayeng, Kanchanaburi · 10-rai example plot');
+      : exampleKind==='forest'?L('ห้วยเขย่ง กาญจนบุรี · แปลงตัวอย่าง 10 ไร่','Huai Khayeng, Kanchanaburi · 10-rai example plot')
+      : L('ห้วยเขย่ง กาญจนบุรี · ขอบเขตแปลงตามแผนของคุณ','Huai Khayeng, Kanchanaburi · Your planned field boundary');
     $('.forest-study-basis').textContent=L('ข้อมูลภูมิประเทศจากดาวเทียม','Satellite terrain');
     $('.forest-study-progress').textContent=error?L('เปิดข้อมูล 3D ไม่สำเร็จ สลับไป 2D แล้วลองใหม่','Could not load 3D data. Switch to 2D and retry.')
       :!data?L('กำลังอ่านระดับพื้นและระดับผิว…','Loading ground and surface elevations…'):'';
     $('.forest-study-body').hidden=!data;
-    if(!data)return;
+    if(!active)return;
     const treeShare=cells?.insideCells?Math.round(100*cells.treeCells/cells.insideCells):0;
     const lowShare=cells?.insideCells?Math.round(100*cells.lowVegetationCells/cells.insideCells):0;
     legend.querySelector('summary').textContent=L('สีบนแผนที่ 3D','3D map key');
@@ -213,8 +281,15 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
       <span><i class="legend-tree"></i>${L(`แนวไม้โดยประมาณ · ${treeShare}%`,`Estimated tree cover · ${treeShare}%`)}</span>
       <span><i class="legend-shrub"></i>${L(`พืชเตี้ย / อาจเป็นพุ่ม · ${lowShare}%`,`Low plants / possible shrubs · ${lowShare}%`)}</span>`
       :`<span>${L('พื้นที่นี้ยังไม่มีข้อมูลพืชที่ยืนยันได้','No reliable vegetation classification here.')}</span>`}
-      <small>${L('สีแสดงพื้นที่จากดาวเทียม รูปร่างพืชเป็นภาพประมาณ','Colors show satellite land cover. Plant shapes are approximate.')}</small>`;
-    toolbar.querySelector('.forest-results').textContent=L('ดูผลแต่ละจุด ↓','See link results ↓');
+      <small>${L(`โมเดลต้นไม้ในแปลง ${treeCount} จุด แต่ละทรงแทนแนวไม้ที่ดาวเทียมเห็น ตำแหน่งลำต้นจริงต้องสำรวจหน้างาน`,`${treeCount} tree models in this field. Each represents a satellite-classified patch. Confirm individual trunks on site.`)}</small>`;
+    toolbar.querySelector('.forest-results').textContent=links.length?L('เช็กสัญญาณ →','Check signal →'):L('เพิ่มจุดวัด','Add a sensor');
+    const canopyButton=toolbar.querySelector('.forest-canopy');
+    canopyButton.textContent=L('เน้นเรือนยอด','Highlight canopy');
+    canopyButton.setAttribute('aria-pressed',String(getCanopy()));
+    canopyButton.hidden=!woodlandPoint;
+    const closeup=toolbar.querySelector('.forest-closeup');
+    closeup.textContent=L('ดูต้นไม้ใกล้ ๆ','View trees up close');
+    closeup.hidden=!woodlandPoint;
     const ready=links.filter(l=>l.complete).length;
     const clear=links.filter(l=>l.status==='clear').length;
     $('.forest-study-summary').textContent=[
@@ -222,26 +297,29 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
       L(`ประเมินแนวได้ ${ready} จาก ${links.length} แนว`,`Elevation available for ${ready} of ${links.length} links`),
       L(`แนวที่น่าเริ่มทดสอบ ${clear} จุด`,`${clear} clear test candidate${clear===1?'':'s'}`),
     ].filter(Boolean).join(' · ');
-    const nav=$('.forest-study-links');
+    const nav=sensorChoices;
     nav.setAttribute('aria-label',L('เลือกจุดวัด','Choose a sensor'));
     if(nav.children.length!==links.length||[...nav.children].some((button,i)=>button.dataset.node!==links[i].node.id)){
       nav.replaceChildren(...links.map(link=>{
         const button=document.createElement('button');
         button.type='button';button.dataset.node=link.node.id;
-        button.onclick=()=>{focus=link.node.id;render();restore();};
+        button.onclick=()=>onSelect(link.node.id);
         return button;
       }));
     }
     [...nav.children].forEach((button,i)=>{
       const link=links[i];
+      const current=baselineLinks[i];
       button.dataset.status=link.status;
       button.setAttribute('aria-pressed',String(link.node.id===focus));
-      button.textContent=L(`จุดวัด ${i+1}`,`Sensor ${i+1}`)+` · ${metres(link.profile.d)}`;
+      button.textContent=`${i+1}. ${t(link.node.name)} · ${formatLinkDistance(link.profile.d,language)}`+(current.score?` · ${current.score.value}/10`:'');
+      if(extra>0&&link.score?.value!==current.score?.value)
+        button.textContent+=' · '+L('ทดลอง ','Preview ')+(link.score?link.score.value+'/10':'—');
       button.title=labels()[link.status];
     });
     const height=$('.forest-study-height');
     height.querySelector('span').textContent=L('ลองเพิ่มความสูงเสาตัวรับ','Try raising the receiver mast');
-    height.querySelector('input').max=Math.min(12,100-getPlan().gateway.height);
+    height.querySelector('input').max=Math.min(10,100-getPlan().gateway.height);
     height.querySelector('input').value=extra;
     height.querySelector('output').textContent=`${metres(getPlan().gateway.height)} → ${metres(getPlan().gateway.height+extra)}`;
     $('.forest-inspect').textContent=inspecting?L('กลับไปวางหมุด','Return to placing pins'):L('แตะดูความสูง','Inspect terrain');
@@ -257,32 +335,42 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
     drawDetail();drawPoint();
   }
 
-  function update({refreshCells=false}={}){
+  function update(){
     if(!data||!enabled)return;
     const plan=getPlan();
-    if(refreshCells||!cells){
+    covered=coversForestField(data.grid,plan);
+    if(!covered){cells=undefined;cellKey='';woodlandPoint=undefined;links=[];focus='';render();restore();return;}
+    const key=JSON.stringify([plan.origin,plan.boundary]);
+    if(key!==cellKey){
       cells=forestCells(data.grid,data.proj4,plan,data.cover);
-      vegetation=forestVegetationFeatures(cells);
+      vegetation=undefined;
+      const woodland=woodlandViewpoint(cells,plan);
+      woodlandPoint=woodland.point;treeCount=woodland.count;
+      cellKey=key;vegetationSource=undefined;
     }
-    links=forestLinks(plan,data.sample,data.cover,extra);
-    if(!links.some(link=>link.node.id===focus))focus=links.at(-1)?.node.id??'';
+    baselineLinks=forestLinks(plan,data.sample,data.cover);
+    links=extra?forestLinks(plan,data.sample,data.cover,extra):baselineLinks;
+    const chosen=getFocus();
+    if(links.some(link=>link.node.id===chosen))focus=chosen;
+    else if(!links.some(link=>link.node.id===focus))focus=links[0]?.node.id??'';
     render();restore();
   }
 
   function setView(active){
     enabled=active;
+    if(data&&active){update();return;}
     render();
-    if(!active||data){if(data&&active)update({refreshCells:true});else restore();return;}
+    if(!active){restore();return;}
     if(request)return;
     error=false;
-    request=Promise.all([loadForestTerrain(),loadForestCover()])
+    request=Promise.all([loadForestTerrain(),loadForestCover().catch(()=>()=>null)])
       .then(([terrain,cover])=>{
         data={...terrain,cover};
-        if(enabled)update({refreshCells:true});
+        if(enabled)update();
       }).catch(()=>{error=true;render();}).finally(()=>{request=undefined;});
   }
 
-  $('.forest-study-height input').oninput=event=>{extra=Number(event.target.value);update();};
+  $('.forest-study-height input').oninput=event=>{extra=Number(event.target.value);onHeightTrial(extra);update();};
   function setInspectionMode(next){
     if(next===inspecting)return;
     if(next)prepareInspection();
@@ -291,7 +379,9 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false})
   $('.forest-inspect').onclick=()=>setInspectionMode(!inspecting);
   toolbar.querySelector('.forest-inspection-toggle').onclick=()=>setInspectionMode(!inspecting);
   document.addEventListener('filedlink-languagechange',render);
-  window.addEventListener('plan-updated',()=>{extra=0;point=undefined;update({refreshCells:true});});
-  return {setView,restore,leaveInspection(){if(inspecting){inspecting=false;point=undefined;render();}},
-    inspect(p){if(!enabled||!inspecting||!data)return false;point=p;drawPoint();return true;}};
+  window.addEventListener('plan-updated',()=>{extra=0;point=undefined;update();});
+  return {setView,restore,refreshCanopy(){render();restore();},showField:()=>frameField(true),hasFramed:()=>enabled&&covered&&!needsFrame,getFocusedNode:()=>enabled&&covered?focus:'',
+    focusNode(id){if(id!==focus&&links.some(link=>link.node.id===id)){focus=id;render();restore();}},
+    leaveInspection(){if(inspecting){inspecting=false;point=undefined;render();}},
+    inspect(p){if(!enabled||!inspecting||!covered)return false;point=p;drawPoint();return true;}};
 }

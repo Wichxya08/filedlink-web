@@ -1,4 +1,4 @@
-import {ll} from './model.js';
+import {ll,distance} from './model.js';
 import {linkOutcome} from './visual-advice-model.js';
 import {linkTestEvidence, prioritizeLink} from './field-pilot-model.js';
 import {terrainSections} from './terrain-grid.js';
@@ -7,16 +7,37 @@ import {orchardFeatures} from './orchard-model.js';
 
 export const coordinates = ({lon, lat}) => [lon, lat];
 
-export function pilotLinkComparison(pilot,terrain) {
-  if (!pilot || (terrain && terrain.status !== 'ready') || (['forest','hill'].includes(pilot.kind) && !terrain)) return null;
-  const links = layout => {
-    const plan = {...layout,terrain};
+export function pilotLayoutForPlan(pilot,plan) {
+  if (!pilot || !plan.nodes.length || plan.boundary.length!==pilot.original.boundary.length) return '';
+  if (!plan.boundary.every((p,i)=>distance(p,pilot.original.boundary[i])<0.25)) return '';
+  const samePosition=distance(pilot.original.gateway,pilot.revised.gateway)<0.25;
+  return ['original','revised'].find(layout=>{
+    const candidate=pilot[layout].gateway;
+    return distance(plan.gateway,candidate)<0.25 && (!samePosition || Math.abs(plan.gateway.height-candidate.height)<0.01);
+  }) || '';
+}
+
+export function pilotReceiver(pilot,plan,current,target) {
+  const from=pilot[current].gateway,to=pilot[target].gateway;
+  const height=Math.max(.5,Math.min(100,plan.gateway.height+to.height-from.height));
+  if(current===target)return {...plan.gateway};
+  const receiver={...plan.gateway,lat:to.lat,lon:to.lon,height};
+  if(distance(from,to)>=0.25)delete receiver.siteId;
+  return receiver;
+}
+
+export function pilotLinkComparison(pilot,terrain,currentPlan=pilot?.original) {
+  const current=pilotLayoutForPlan(pilot,currentPlan);
+  if (!current || (terrain && terrain.status !== 'ready') || (['forest','hill'].includes(pilot.kind) && !terrain)) return null;
+  const before=pilotReceiver(pilot,currentPlan,current,'original'),after=pilotReceiver(pilot,currentPlan,current,'revised');
+  const links = gateway => {
+    const plan = {...currentPlan,gateway,terrain};
     return plan.nodes.map(node => linkOutcome(plan,node));
   };
-  const beforeLinks = links(pilot.original), afterLinks = links(pilot.revised);
-  return {before:pilot.original.gateway,after:pilot.revised.gateway,beforeLinks,afterLinks,
+  const beforeLinks=links(before),afterLinks=links(after);
+  return {before,after,beforeLinks,afterLinks,
     readyBefore:beforeLinks.filter(link=>link.ready).length,readyAfter:afterLinks.filter(link=>link.ready).length,
-    moveM:pilot.moved,raiseM:pilot.raised};
+    moveM:distance(before,after),raiseM:after.height-before.height};
 }
 const feature = (type, coordinates, properties) => ({type:'Feature', geometry:{type, coordinates}, properties});
 

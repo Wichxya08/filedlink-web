@@ -452,7 +452,10 @@
 .forest-study-point { padding: 7px 9px; border-radius: 7px; background: #e7efe3; }
 .forest-study-method { color: #4e6258; }
 .forest-study-method a { text-decoration: underline; text-underline-offset: 2px; }
-#planner[data-forest-active] .studio { height: clamp(600px,74dvh,760px); }
+#planner[data-forest-active] .studio { height: clamp(690px,86dvh,875px); }
+#planner[data-forest-active] #map-wrap { min-height:clamp(345px,51dvh,535px); }
+.forest-map-toolbar .forest-closeup { color:#fff; background:#24593d; }
+.forest-example-link:not([hidden]) { display:block; padding:6px 12px; color:#305c45; font-size:.8rem; text-decoration:underline; }
 #planner[data-forest-active] .obstacle-map-head p { display: none; }
 #planner[data-forest-inspecting] :is(.map-dock,#tool-help.inline-instruction) { display: none; }
 .forest-study { scroll-margin-top: 22px; }
@@ -473,3 +476,49 @@
 .forest-map-legend .legend-tree { border-radius: 45% 55% 48% 52%; background: #246b46; }
 .forest-map-legend .legend-shrub { border-radius: 50%; background: #95bd68; }
 .forest-map-legend small { color: #617165; }
+
+.woodland-demo #pilot-banner > span { margin-inline-end:auto; }
+.woodland-demo .forest-map-toolbar { justify-content:flex-start; }
+.woodland-demo .forest-map-toolbar > span { margin-inline-end:auto; }
+.forest-map-toolbar .forest-results { background:#194837; border-color:#194837; color:white; font-weight:750; }
+.forest-map-toolbar .forest-canopy[aria-pressed="true"],
+.signal-map-bar [data-signal-canopy][aria-pressed="true"] { color:#243413; background:#e0ed9d; border-color:#788b46; }
+.signal-map-bar [data-signal-canopy][hidden] { display:none; }
+.woodland-demo .forest-study-links button { text-align:start; }
+.demo-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 18px; max-width:1440px; margin:auto; padding:12px clamp(12px,3vw,34px) 10px; color:#19392f; }
+.demo-heading h1 { margin:0; font-size:clamp(1.35rem,3.1vw,2.1rem); line-height:1.2; letter-spacing:-.025em; }
+.demo-heading p { margin:3px 0 0; font-size:.81rem; color:#4a6056; }
+.demo-actions { display:flex; flex-wrap:wrap; gap:7px; }
+.demo-actions button { border:1px solid #acc0b3; border-radius:12px; background:#fff; color:#284735; padding:8px 12px; font:inherit; font-size:.83rem; font-weight:700; cursor:pointer; }
+.demo-actions .demo-review { border-color:#184733; background:#184733; color:#fff; }
+.demo-actions button:focus-visible,.demo-sensor-choices button:focus-visible { outline:3px solid #9064d6; outline-offset:2px; }
+.woodland-demo #planner .planner-top > div:first-child { display:none; }
+.woodland-demo:not(.demo-editing) #planner :is(.planner-top,.journey-context,.workspace-heading,.plan-banner,.map-step-strip,.planner-flood-card,.tool-panel,.obstacle-map,#tool-help.inline-instruction,.map-dock,.forest-results,.map-review-bar,.forest-inspection-toggle,.forest-map-toolbar > span) { display:none; }
+.woodland-demo:not(.demo-editing) #planner .planner-stage { display:block; max-width:1440px; margin:0 auto 14px; padding:0 clamp(10px,2.5vw,32px); background:none; }
+.woodland-demo:not(.demo-editing) #planner .studio { display:block; height:auto; padding:0; }
+.woodland-demo:not(.demo-editing) #planner .map-column { width:100%; min-height:0; height:auto; display:flex; flex-direction:column; box-shadow:0 6px 22px #28473014; border:1px solid #ccd9ce; }
+.woodland-demo:not(.demo-editing) #planner .map-bar { padding:5px 10px; }
+.woodland-demo:not(.demo-editing) #planner .forest-map-toolbar { padding:4px 10px; gap:6px; }
+.woodland-demo:not(.demo-editing) #planner .forest-map-toolbar.has-height-trial > span { display:block; }
+.woodland-demo #planner #pilot-banner:not([hidden]) { margin:0 auto 12px; max-width:1440px; background:transparent; border:0; }
+.woodland-demo:not(.demo-editing) #planner #map-wrap { flex:auto; min-height:0; height:clamp(270px,53dvh,580px); }
+.woodland-demo .demo-sensor-choices:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:8px 10px; border-top:1px solid #d7e1d4; background:#f6f9f2; }
+.woodland-demo .demo-sensor-choices[hidden],.map-attribution[hidden],.map-attribution [hidden] { display:none; }
+.woodland-demo .demo-sensor-choices button { flex:1 1 160px; font:inherit; font-size:.78rem; line-height:1.3; color:#234235; }
+.woodland-demo .demo-sensor-choices button::before { display:none; }
+.woodland-demo .demo-sensor-choices button[aria-pressed=true] { background:#e7efef; outline:2px solid #627f77; outline-offset:-2px; }
+.woodland-demo.demo-editing #planner .forest-map-legend { top:auto; bottom:32px; }
+@media (min-width: 920px) {
+  .woodland-demo #planner .planner-stage { padding-block:clamp(10px,2vh,24px); }
+  .woodland-demo #planner .planner-top { padding-block:8px 3px; }
+}
+@media (max-width: 620px) {
+  .woodland-demo .forest-map-toolbar > span { flex-basis:100%; }
+  .woodland-demo .forest-map-toolbar .forest-results { margin-inline-start:auto; }
+  .woodland-demo #pilot-banner { gap:4px 14px; }
+  .woodland-demo .signal-map-bar { flex-wrap:wrap; }
+  .demo-heading { padding-block:8px; }
+  .woodland-demo:not(.demo-editing) #planner .map-bar .map-brand-chip { display:none; }
+  .woodland-demo:not(.demo-editing) #planner .map-bar .palette-label { margin-inline-start:0; }
+  .woodland-demo .demo-sensor-choices button { flex-basis:96px; }
+}

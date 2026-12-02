@@ -18,7 +18,8 @@ test('the downloaded website serves its planner, archived soil data and local en
     await response.arrayBuffer();
   }
   for (const path of ['/vendor/maplibre/dist/maplibre-gl.js','/vendor/terrain/geotiff.js','/vendor/terrain/proj4.js',
-    '/forest-terrain/grid.json','/forest-terrain/16/50710/30075.png','/obstacle-model.json','/Field-Atlas-Flood-Guide.pdf']) {
+    '/forest-terrain/grid.json','/forest-terrain/16/50710/30075.png','/forest-terrain/15/25355/15037.png',
+    '/forest-terrain/14/12677/7518.png','/tree-mesh.js','/obstacle-model.json','/Field-Atlas-Flood-Guide.pdf']) {
     const response = await fetch(url(path));
     assert.equal(response.status,200,path);
     assert.ok((await response.arrayBuffer()).byteLength > 0);

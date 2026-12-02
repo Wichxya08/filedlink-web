@@ -1,4 +1,5 @@
 const pairs = `
+กำลังแสดงแผนของคุณบนพื้นแผนที่สำรอง|Your placements are shown on the fallback basemap
 ลองสวนตัวอย่าง 3D|Try the 3D example
 ห้วยเขย่ง กาญจนบุรี · แปลงตัวอย่าง 10 ไร่|Huai Khayeng, Kanchanaburi · 10-rai example
 เลือกจุดติดตั้งจากภูมิประเทศ 3D|Plan around the terrain
@@ -508,6 +509,9 @@ const pairs = `
 สวนตัวอย่าง|Example farm
 ลองเปลี่ยนแผนและซ้อมบันทึกผลได้ในหน้านี้|Try a layout change and practice recording results.
 กลับไปแผนของฉัน →|Back to my plan →
+เริ่มเดโมใหม่|Restart demo
+ภูมิประเทศแปลงเดโม|Farm topography
+เส้นชั้นความสูงทุก 10 ม. · GEM-15 / Google|10 m elevation contours · GEM-15 / Google
 วางแผน LoRa|Plan LoRa links
 ก่อนลงสวน|before you install
 เลือกจุดวางเซนเซอร์ ดูว่าควรทดสอบจุดไหนก่อน แล้วเก็บผลรับส่งจากบอร์ดไว้กับแผน|Place sensors, see which link to test first, and keep the measured results with your plan.

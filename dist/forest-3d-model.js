@@ -1,7 +1,8 @@
-import {inside,ll,xy} from './model.js';
+import {distance,inside,ll,xy} from './model.js';
 import {coverCell,MIN_MODEL_SCORE,NO_COVER} from './obstacle-model.js';
 import {createTerrainSampler,utmDefinition} from './terrain-grid.js';
 import {linkOutcome} from './visual-advice-model.js';
+import {estimateLinkScore} from './link-score.js';
 
 export function forestElevation(grid,proj4){
   const decode=values=>Float32Array.from(values,v=>v===-32768?NaN:v/10);
@@ -26,7 +27,7 @@ export function forestLinks(plan,sample,cover,extraHeight=0){
   const state={...plan,gateway,terrain:{status:'ready',sample}};
   return plan.nodes.map((node,index)=>{
     const {analysis:profile,status:outcome}=linkOutcome(state,node);
-    if(profile.invalid)return {node,gateway,index,profile,status:'unknown',treeMeters:0,coverMeters:0,complete:false};
+    if(profile.invalid)return {node,gateway,index,profile,status:'unknown',score:null,treeMeters:0,coverMeters:0,complete:false};
     const slices=Math.max(1,Math.ceil(profile.d/5));
     let known=0,trees=0;
     for(let i=0;i<slices;i++){
@@ -36,7 +37,7 @@ export function forestLinks(plan,sample,cover,extraHeight=0){
     }
     const complete=profile.terrainStatus==='ready';
     const status=!complete||outcome==='outside'?'unknown':outcome==='trial'?'clear':outcome;
-    return {node,gateway,index,status,profile,treeMeters:trees*profile.d/slices,
+    return {node,gateway,index,status,profile,score:estimateLinkScore(profile,outcome),treeMeters:trees*profile.d/slices,
       coverMeters:known*profile.d/slices,complete};
   });
 }
@@ -91,11 +92,57 @@ function symbol(p,side,height,kind){
   return {type:'Feature',geometry:{type:'Polygon',coordinates:[coordinates]},properties:{kind,height}};
 }
 
+// One representative plant per classified cell with a resolved surface rise.
+// These dimensions describe the illustration. RF analysis samples the original grid.
+export function plantDimensions(p){
+  const seed=Math.abs(Math.imul(Math.round(p.lon*1e6),73856093)^Math.imul(Math.round(p.lat*1e6),19349663))%65521;
+  const angle=seed/65521*Math.PI*2;
+  const shrub=p.kind==='shrub';
+  const height=Math.min(shrub ? 4.2 : 25,Math.max(shrub ? .9 : 3,p.rise));
+  const radius=shrub?Math.min(2.7,.8+.48*height):Math.min(5,.8+.47*height);
+  return {height,radius,angle,tone:seed%3};
+}
+
+export function woodlandViewpoint(cells,plan){
+  const trees=cells.points.filter(p=>p.kind==='canopy'&&inside(p,plan.boundary));
+  const devices=[plan.gateway,...plan.nodes];
+  let best,bestScore=-Infinity;
+  for(const p of trees){
+    const pinClearance=Math.min(24,...devices.map(n=>distance(n,p)));
+    const neighbors=trees.filter(q=>q!==p&&distance(p,q)<28).length;
+    const score=p.rise+.43*pinClearance+.7*neighbors-.07*distance(p,plan.origin);
+    if(score>bestScore){best=p;bestScore=score;}
+  }
+  return {point:best,count:trees.length};
+}
+
 export function forestVegetationFeatures(cells){
-  // Color shows classified cover even when the elevation grid cannot resolve a crown.
-  return [...cells.patches,...cells.points.map(p=>p.kind==='shrub'
-    ?symbol(p,6,Math.min(4.2,Math.max(1.4,p.rise*1.4)),'shrub')
-    :symbol(p,12,Math.min(22,Math.max(4,p.rise*1.5)),'canopy'))];
+  const foliage=[['#395e3d','#50844e','#80aa63'],['#315c46','#497b55','#75a46b'],['#4d673b','#63894b','#92ad61']];
+  const shrubs=['#6c914e','#84a65b','#b0bb72'];
+  const features=[...cells.patches];
+  for(const p of cells.points){
+    const {height,radius,angle,tone}=plantDimensions(p),shrub=p.kind==='shrub';
+    const palette=shrub?shrubs:foliage[tone];
+    const add=(at,diameter,base,top,color,part)=>{
+      const f=symbol(at,diameter,top,p.kind);
+      Object.assign(f.properties,{base,color,part});
+      features.push(f);
+    };
+    if(!shrub)add(p,Math.max(.35,radius*.21),0,height*.54,'#775438','trunk');
+    // Overlapping, offset lobes taper to a rounded top in the native 3D fallback.
+    for(let i=0;i<4;i++){
+      const dir=angle+i*Math.PI*2/3,side=i<3,offset=side?radius*.43:0;
+      const at=ll(Math.cos(dir)*offset,Math.sin(dir)*offset,p);
+      const low=shrub ? .04 : (side ? .34 : .48), high=side ? .78+.045*i : 1;
+      const levels=[.60,1,.87,.52];
+      levels.forEach((width,j)=>{
+        const base=height*(low+(high-low)*j/levels.length);
+        const top=height*(low+(high-low)*(j+1)/levels.length);
+        add(at,radius*(side?1.18:1.42)*width,base,top,palette[j<1?0:j<3?1:2],'crown');
+      });
+    }
+  }
+  return features;
 }
 
 export function forestFeatures(plan,links,vegetation,focus){

@@ -3,7 +3,10 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import './dist/vendor/terrain/proj4.js';
 const proj4 = globalThis.proj4;
-import {createPilotExample} from './dist/field-pilot-model.js';
+import {createPilotExample,forestPlot} from './dist/field-pilot-model.js';
+import {inside,example} from './dist/model.js';
+import {coversForestField} from './dist/forest-data.js';
+import {plantMesh} from './dist/tree-mesh.js';
 import {forestCells,forestCover,forestElevation,forestLinks,forestFeatures,forestVegetationFeatures} from './dist/forest-3d-model.js';
 import {signalOverview} from './dist/signal-overview-model.js';
 import {linkOutcome} from './dist/visual-advice-model.js';
@@ -11,6 +14,31 @@ import {linkOutcome} from './dist/visual-advice-model.js';
 const load=file=>JSON.parse(readFileSync(new URL(file,import.meta.url)));
 const grid=load('./dist/forest-terrain/grid.json');
 const cover=forestCover(load('./dist/obstacle-example.json'));
+
+test('the first field has woodland instances inside the boundary and a distinct shrub mesh',()=>{
+  const plan=forestPlot();
+  assert.equal(coversForestField(grid,plan),true);
+  assert.equal(coversForestField(grid,example()),false);
+  const cells=forestCells(grid,proj4,plan,cover);
+  const insideTrees=cells.points.filter(p=>p.kind==='canopy'&&inside(p,plan.boundary));
+  assert.ok(insideTrees.length>20);
+  assert.ok(insideTrees.every(p=>cover(p)===0&&p.rise>=2));
+  const models=[plantMesh(),plantMesh(true)];
+  for(const mesh of models){
+    assert.equal(mesh.length%21,0);
+    assert.ok(mesh.length>1800&&mesh.every(Number.isFinite));
+    const z=mesh.filter((v,i)=>i%7===2);
+    assert.ok(Math.min(...z)<.1&&Math.max(...z)>.98);
+  }
+  assert.notDeepEqual(models[0],models[1]);
+  assert.deepEqual(new Set(models[0].filter((_,i)=>i%7===6)),new Set([0,1]));
+  assert.deepEqual(new Set(models[1].filter((_,i)=>i%7===6)),new Set([1]));
+  const single={points:[insideTrees[0]],patches:[]};
+  const fallback=forestVegetationFeatures(single);
+  assert.ok(fallback.some(f=>f.properties.part==='trunk'&&f.properties.base===0));
+  assert.ok(fallback.filter(f=>f.properties.part==='crown'&&f.properties.base>0).length>3);
+  assert.deepEqual(forestVegetationFeatures(single),fallback);
+});
 
 test('both maps depict classified hillside cover, including low plants without a resolvable canopy',()=>{
   const plan=createPilotExample('hill').original;
@@ -72,6 +100,8 @@ test('the 3D view and advisor agree for both forest receiver locations',()=>{
     const links=forestLinks(plan,sample,cover);
     const advisor=plan.nodes.map(node=>linkOutcome({...plan,terrain:{status:'ready',sample}},node));
     assert.deepEqual(links.map(link=>link.status==='clear'?'trial':link.status),advisor.map(link=>link.status));
+    const check=signalOverview({...plan,terrain:{status:'ready',sample}},true);
+    assert.deepEqual(links.map(l=>[l.node.id,l.node.name,l.profile.d,l.score]),check.links.map(l=>[l.node.id,l.node.name,l.meters,l.score]));
     return advisor.filter(link=>link.ready).length;
   });
   assert.deepEqual(outcomes,[1,2]);

@@ -100,8 +100,9 @@
 .signal-map-legend { justify-content: start; column-gap: 14px; color: var(--signal-muted); font-size: .74rem; }
 .signal-map-legend span { display: inline-flex; gap: 5px; align-items: center; }
 .signal-map-legend span::before { content: ""; width: 16px; border-top: 2px dashed #356950; }
-.signal-map-legend .signal-legend-trial::before { border-top: 3px solid #208060; }
-.signal-map-legend .signal-legend-review::before { border-top: 3px solid #a75426; }
+.signal-map-legend .signal-legend-trial::before { border-top: 3px solid #17765e; }
+.signal-map-legend .signal-legend-review::before { border-top: 3px solid #bb6d0a; }
+.signal-map-legend .signal-legend-blocked::before { border-top: 3px solid #b9294f; }
 .signal-map-legend .signal-legend-obstacle::before { width: 9px; height: 9px; border: 1px solid #a75426; background: #edc19f; }
 
 .signal-map-hub, .signal-map-pin {

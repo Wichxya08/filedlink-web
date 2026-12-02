@@ -2,9 +2,10 @@ import {language, t} from './i18n.js';
 import {coordinates, formatLinkDistance, signalOverview,pilotLinkComparison} from './signal-overview-model.js';
 import {deliveryPercent} from './field-pilot-model.js';
 import {estimateLinkScore,FULL_CLEARANCE,FULL_RESERVE_DB} from './link-score.js';
-import {forestTerrainSource, loadForestTerrain, loadForestCover} from './forest-data.js';
-import {forestCells,forestVegetationFeatures} from './forest-3d-model.js?v=20261201';
-import {addVegetationLayers} from './vegetation-layers.js';
+import {coversForestField,forestRelief,regionalTerrain,forestTerrainSource,loadForestTerrain,loadForestCover,woodlandFrame} from './forest-data.js';
+import {forestCells,forestVegetationFeatures} from './forest-3d-model.js';
+import {addVegetationLayers,emphasizeCanopy} from './vegetation-layers.js';
+import {showTreeModels} from './tree-mesh.js';
 import {canopyEvidence} from './orchard-ui.js';
 import {localServices} from './runtime.js';
 
@@ -14,11 +15,6 @@ const SHADE_SOURCE = 'signal-dem-shade';
 const HILLSHADE = 'signal-hillshade';
 const CAMERA_3D = {pitch:52, bearing:-20};
 const CAMERA_2D = {pitch:0, bearing:0};
-const REGIONAL_TERRAIN = {
-  type:'raster-dem', encoding:'terrarium', tileSize:512, maxzoom:12,
-  tiles:['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
-  attribution:'<a href="https://mapterhorn.com/attribution/" target="_blank" rel="noopener">Mapterhorn terrain data</a>',
-};
 const fmt = meters => formatLinkDistance(meters, L('th-TH', 'en'));
 const esc = text => String(text).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const scoreText = score => score ? `${score.value}/10` : '—';
@@ -43,7 +39,7 @@ const nextSteps = {
   unknown: ['ตรวจความไวรับในค่าตั้งอุปกรณ์และสถานะระดับพื้นที่', 'Check receiver sensitivity in Device settings and the elevation data status.'],
 };
 
-export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMap, openOptions, recordTest, pilot, openForest}) {
+export function mountSignalOverview({getPlan, getSelection, onSelect, getView, setView, getCanopy, setCanopy, loadRenderer, mapStyle, localizeMap, openOptions, recordTest, pilot}) {
   const root = document.getElementById('signal-overview');
   root.innerHTML = `
     <header class="signal-heading">
@@ -56,7 +52,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       <section id="satellite-terrain" class="satellite-terrain"></section>
       <section class="signal-map-card">
         <div class="signal-map-bar"><div><strong></strong><span></span></div>
-          <button type="button" data-signal-3d aria-pressed="false">3D</button><button type="button" data-fit></button>
+          <button type="button" data-signal-canopy aria-pressed="false" hidden></button><button type="button" data-signal-3d aria-pressed="false">3D</button><button type="button" data-fit></button>
         </div>
         <div class="signal-map-area">
           <div id="signal-map"></div>
@@ -64,7 +60,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
         </div>
         <div class="signal-map-legend">
           <span class="signal-legend-field"></span><span class="signal-legend-trial"></span>
-          <span class="signal-legend-review"></span><span class="signal-legend-obstacle"></span>
+          <span class="signal-legend-review"></span><span class="signal-legend-blocked"></span><span class="signal-legend-obstacle"></span>
           <span class="signal-legend-canopy" hidden></span><span class="signal-legend-grass" hidden></span>
           <span class="signal-legend-gap" hidden></span>
           <span class="signal-legend-preview" hidden></span>
@@ -86,16 +82,17 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     <p class="signal-range-note"></p>`;
   const $ = selector => root.querySelector(selector);
   let map, opening, status = 'loading', selected = '', defaultNode = '', plan, overview, preview, terrainPoint, pins = [], applyLabels = () => {};
-  let wants3D = ['forest','hill'].includes(pilot?.kind), terrainData, terrainRequest, terrainKind, terrainFailed = false;
-  let coverReader, coverRequest, coverKey, coverCells, coverGeometry, drawnCoverSource;
+  let wants3D = getView(), terrainData, terrainRequest, terrainKind, terrainFailed = false;
+  let coverReader, coverRequest, coverKey, coverCells, coverGeometry, drawnCoverSource, hadMesh;
   const active = () => !root.closest('.page').hidden;
   const focusedNode = () => selected || defaultNode;
   const has3D = () => map?.getTerrain()?.source === TERRAIN_SOURCE;
+  const preparingFarm = () => pilot?.kind==='forest' && ['idle','loading'].includes(plan?.terrain?.status);
 
   function renderText() {
-    const terrainDemo = ['forest','hill'].includes(pilot?.kind);
+    const terrainDemo = Boolean(pilot?.layout()) && ['forest','hill'].includes(pilot.kind);
     $('.signal-heading h1').textContent = L('เช็กสัญญาณ','Check signal');
-    $('.signal-heading p').textContent = pilot?.kind === 'hill' ? L('แปลงซ้อมบนเขา 300 ไร่ · ห้วยเขย่ง จ.กาญจนบุรี','300-rai hillside practice plot · Huai Khayeng, Kanchanaburi')
+    $('.signal-heading p').textContent = terrainDemo && pilot.kind === 'hill' ? L('แปลงซ้อมบนเขา 300 ไร่ · ห้วยเขย่ง จ.กาญจนบุรี','300-rai hillside practice plot · Huai Khayeng, Kanchanaburi')
       : terrainDemo ? L('สวนชายป่า 10 ไร่ · ห้วยเขย่ง จ.กาญจนบุรี','10-rai forest-edge example · Huai Khayeng, Kanchanaburi')
       : L('เลือกเซนเซอร์ ดูว่ามีอะไรบัง แล้วลองขยับตัวรับ','Choose a sensor, see what blocks it and try a better receiver position.');
     $('[data-signal-edit]').textContent = terrainDemo ? L('ดูแผนที่ 3D →', 'View the 3D map →') : L('← แก้ตำแหน่ง', '← Edit placements');
@@ -129,6 +126,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     $('.signal-legend-field').textContent = L('ขอบสวน', 'Field boundary');
     $('.signal-legend-trial').textContent = L('น่าลองทดสอบ', 'Field-test candidate');
     $('.signal-legend-review').textContent = L('ควรตรวจเพิ่ม', 'Needs a closer look');
+    $('.signal-legend-blocked').textContent = L('มีสิ่งบังแนวตรง','Direct path blocked');
     $('.signal-legend-obstacle').textContent = L('สิ่งกีดขวางที่ปักไว้', 'Added obstacle');
     $('.signal-legend-gap').textContent = L('ไม่มีข้อมูลระดับ', 'Missing elevation');
     $('.signal-legend-canopy').textContent = L('แนวต้นไม้โดยประมาณ', 'Estimated tree cover');
@@ -158,7 +156,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       <button type="button" class="signal-row" data-sensor="${esc(link.node.id)}">
         <span class="signal-number">${link.index}</span>
         <span class="signal-row-body"><strong>${esc(t(link.node.name))}</strong>
-          <small data-tone="${link.status === 'trial' ? 'good' : 'check'}">${L(...labels[link.status])}</small>
+          <small data-tone="${link.status === 'trial' ? 'good' : 'check'}">${preparingFarm()?L('กำลังอ่านความสูง…','Reading terrain…'):L(...labels[link.status])}</small>
           ${link.evidence.current ? `<small>${pilot ? L('ผลซ้อม', 'Practice result') : L('ผลหน้างาน', 'Field result')} · ${formatRate(link.evidence.current)}</small>` : ''}</span>
         <span class="signal-row-end"><span class="signal-score" data-tone="${scoreTone(link.score)}"
           aria-label="${link.score ? L('คะแนนสัญญาณ ', 'Link score ') + scoreText(link.score) : L('ยังไม่มีคะแนน','Not scored')}">${scoreText(link.score)}</span>
@@ -201,15 +199,20 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
   }
 
   function renderPriority() {
-    const first = overview.priority, box = $('.signal-priority');
-    const title = first ? L('เริ่มที่ ', 'Start with ') + t(first.node.name)
+    const explicit = overview.links.find(link=>link.node.id===selected);
+    const first = explicit || overview.priority, box = $('.signal-priority');
+    if(preparingFarm()){
+      box.textContent=L('กำลังอ่านภูมิประเทศของแปลงเพื่อประเมินเส้นทางสัญญาณ…','Reading the field terrain to score the sensor links…');
+      return;
+    }
+    const title = first ? (explicit ? L('จุดวัดที่เลือก · ', 'Selected sensor · ') : L('เริ่มที่ ', 'Start with ')) + t(first.node.name)
       : overview.links.length ? L('แผนนี้มีผลทดสอบครบทุกจุดแล้ว', 'Every planned sensor has a recorded result')
       : L('เพิ่มจุดที่อยากวัดในสวน', 'Add a spot you want to monitor');
     const copy = first ? [first.score ? L(`คะแนนประมาณ ${scoreText(first.score)}`,`Estimated ${scoreText(first.score)}`) : '',
       L(`${fmt(first.meters)} จากตัวรับ`,`${fmt(first.meters)} from the receiver`),L(...labels[first.status])].filter(Boolean).join(' · ')
       : overview.links.length ? L('เลือกจุดจากรายการเพื่อดูผล', 'Select a sensor to see its result.')
       : L('เลือกอย่างน้อย 1 จุด แล้วกลับมาเช็กสัญญาณ', 'Place at least one sensor, then check the link.');
-    const layouts = pilotLinkComparison(pilot,plan.terrain);
+    const layouts = pilotLinkComparison(pilot,plan.terrain,plan);
     const comparison = layouts ? [layouts.readyBefore,layouts.readyAfter] : null;
     const adjustFirst = first && ['blocked','tight','weak'].includes(first.status);
     const action = adjustFirst ? L('ลองปรับจุดนี้ →','Improve this link →')
@@ -221,12 +224,11 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
         : overview.links.length ? `<a href="#data">${L('ดูข้อมูลเซนเซอร์ →','View sensor readings →')}</a>`
         : `<a href="#planner">${L('ปักจุดวัดบนแผนที่ →','Place a sensor on the map →')}</a>`}
       </div>
-      ${pilot ? `<div class="pilot-compare">
+      ${pilot?.layout() ? `<div class="pilot-compare">
         <div><strong>${plan.terrain?L('เปรียบเทียบตำแหน่งตัวรับสองจุด','Compare two receiver locations'):L('ลองย้ายตัวรับเพื่อหลบแนวไม้', 'Try moving the receiver around the trees')}</strong>
           <span>${comparison
-            ?L('จุดน่าทดสอบตามแบบจำลอง','Modeled field-test candidates')+` ${comparison[0]}/${pilot.count} → ${comparison[1]}/${pilot.count}`
-            :plan.terrain?L('เลือกตำแหน่งเพื่อดูผลจากข้อมูลดาวเทียม','Select a location to see the satellite-based assessment')
-              :L('จุดน่าทดสอบตามแบบจำลอง','Modeled field-test candidates')+` ${pilot.originalReady}/${pilot.count} → ${pilot.revisedReady}/${pilot.count}`} · ${L('ย้ายตัวรับ', 'Receiver moves')} ${fmt(pilot.moved)}</span>
+            ?L('จุดน่าทดสอบตามแบบจำลอง','Modeled field-test candidates')+` ${comparison[0]}/${overview.links.length} → ${comparison[1]}/${overview.links.length}`
+            :L('กำลังรอข้อมูลความสูงสำหรับเทียบทั้งสองตำแหน่ง','Waiting for elevation to compare these two locations')} · ${L('ย้ายตัวรับ', 'Receiver moves')} ${fmt(pilot.moved)}</span>
         </div>
         <div class="pilot-actions">
           <div class="pilot-toggle" role="group" aria-label="${L('เปรียบเทียบแผนตัวอย่าง', 'Compare example layouts')}">
@@ -275,7 +277,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       ${link.obstacle ? `<span>${L('สิ่งกีดขวางตามแผน: ', 'Entered obstacle: ')}${esc(t(link.obstacle))}</span>` : ''}
       ${scoreDetail(link)}
       ${(plan.trees?.length??0)>0?canopyEvidence(link.canopy):''}
-      <p>${L(...nextSteps[link.status])}</p>
+      <p>${preparingFarm()?L('กำลังคำนวณเส้นทางจากตัวรับถึงจุดนี้…','Calculating the path from the receiver…'):L(...nextSteps[link.status])}</p>
       ${evidenceView(link.evidence)}
       <div class="signal-next-actions">${adjustFirst?adjust+record:record+adjust}</div>`;
     detail.querySelector('.signal-adjust').onclick = () => openOptions(link.node.id);
@@ -283,12 +285,17 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
   }
 
   function focusNode(id, bringIntoView = false) {
+    if(id&&!getPlan().nodes.some(node=>node.id===id))return;
+    if(id&&id!==getSelection())onSelect(id);
     if(!active()){
       if(!id||getPlan().nodes.some(node=>node.id===id))selected=id;
       return;
     }
     if (selected === id || (id && !overview?.links.some(link => link.node.id === id))) return;
     selected = id;
+    terrainPoint=undefined;
+    renderPointTerrain();
+    renderPriority();
     paintSelection();
     window.dispatchEvent(new Event('signal-focus'));
     if (bringIntoView && selected && map && map.getLayer('signal-link-focus')) {
@@ -329,6 +336,10 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     button.setAttribute('aria-pressed', String(has3D()));
     button.setAttribute('aria-label', L('ภูมิประเทศ 3D', '3D terrain'));
     const localCover=has3D()&&terrainKind==='gem'&&coverCells;
+    const canopyButton=$('[data-signal-canopy]');
+    canopyButton.textContent=L('เน้นเรือนยอด','Highlight canopy');
+    canopyButton.hidden=!localCover?.treeCells;
+    canopyButton.setAttribute('aria-pressed',String(getCanopy()));
     $('.signal-legend-canopy').hidden=!(localCover&&coverCells.treeCells);
     $('.signal-legend-grass').hidden=!(localCover&&coverCells.lowVegetationCells);
     note.hidden = !wants3D;
@@ -346,18 +357,25 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
   function syncCover(show) {
     const source=map.getSource('signal-vegetation');
     if(!source)return;
+    let mesh=false;
     if(show&&coverReader){
       const key=JSON.stringify([plan.origin,plan.boundary]);
       if(key!==coverKey){
         coverCells=forestCells(terrainData.grid,terrainData.proj4,plan,coverReader);
-        coverGeometry={type:'FeatureCollection',features:forestVegetationFeatures(coverCells)};
+        coverGeometry=undefined;
         coverKey=key;
         drawnCoverSource=undefined;
       }
+      mesh=showTreeModels(map,'signal-plant-mesh','signal-tree-footprints',coverCells.points,true,forestRelief,getCanopy());
+      emphasizeCanopy(map,'signal-vegetation',getCanopy());
+      if(!coverGeometry||hadMesh!==mesh){
+        coverGeometry={type:'FeatureCollection',features:mesh?coverCells.patches:forestVegetationFeatures(coverCells)};
+        drawnCoverSource=undefined;hadMesh=mesh;
+      }
       if(drawnCoverSource!==source){source.setData(coverGeometry);drawnCoverSource=source;}
-    }
-    const visibility=show&&coverReader?'visible':'none';
+    }else showTreeModels(map,'signal-plant-mesh','signal-tree-footprints',[],false,forestRelief);
     for(const id of ['signal-vegetation-cover','signal-vegetation-canopy','signal-vegetation-shrub']){
+      const visibility=show&&coverReader&&(!mesh||id==='signal-vegetation-cover')?'visible':'none';
       if(map.getLayoutProperty(id,'visibility')!==visibility)map.setLayoutProperty(id,'visibility',visibility);
     }
     if(show&&coverReader===undefined&&!coverRequest){
@@ -371,7 +389,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
   function syncTerrain() {
     if (!map?.getSource('signal-plan')) return;
     const enable = wants3D && terrainData !== undefined && !terrainFailed;
-    const covered = terrainData && [plan.gateway,...plan.nodes,...plan.boundary].every(terrainData.sample);
+    const covered = terrainData && coversForestField(terrainData.grid,plan);
     const kind = covered ? 'gem' : 'regional';
     const was3D = has3D();
     if (map.getSource(TERRAIN_SOURCE) && (!enable || kind !== terrainKind)) {
@@ -381,14 +399,14 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       map.removeSource(TERRAIN_SOURCE);
     }
     if (enable && !has3D()) {
-      const source = covered ? forestTerrainSource(terrainData.grid) : REGIONAL_TERRAIN;
+      const source = covered ? forestTerrainSource(terrainData.grid) : regionalTerrain;
       map.addSource(TERRAIN_SOURCE, source);
       map.addSource(SHADE_SOURCE, source);
       map.addLayer({id:HILLSHADE,type:'hillshade',source:SHADE_SOURCE,paint:{
         'hillshade-exaggeration':.46,'hillshade-shadow-color':'#284c35','hillshade-highlight-color':'#fff8dd',
       }}, 'signal-field');
       terrainKind = kind;
-      map.setTerrain({source:TERRAIN_SOURCE, exaggeration:1});
+      map.setTerrain({source:TERRAIN_SOURCE, exaggeration:covered?forestRelief:1});
       if (!was3D) fitField(CAMERA_3D);
     } else if (!enable && was3D) {
       fitField(CAMERA_2D);
@@ -429,6 +447,14 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
   function fitField(camera = {bearing:map?.getBearing(),pitch:map?.getPitch()}) {
     if (!map || !overview) return;
     map.resize();
+    if(pilot?.kind==='forest'&&has3D()&&terrainKind==='gem'){
+      const frame=woodlandFrame(map,plan);
+      if(frame){
+        const [lon,lat]=frame.center;
+        map.jumpTo({...frame,elevation:map.queryTerrainElevation(frame.center)||(terrainData.sample({lon,lat})?.ground??0)*forestRelief});
+        return;
+      }
+    }
     const bounds = new window.maplibregl.LngLatBounds();
     [...plan.boundary, plan.gateway, ...plan.nodes].forEach(p => bounds.extend(coordinates(p)));
     map.fitBounds(bounds, {padding:48, maxZoom:17, duration:0, ...camera});
@@ -442,7 +468,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     const hub = document.createElement('div');
     hub.className = 'signal-map-hub';
     hub.textContent = L('ตัวรับหลัก', 'Receiver');
-    pins = [new window.maplibregl.Marker({element:hub}).setLngLat(coordinates(plan.gateway)).addTo(map)];
+    pins = [new window.maplibregl.Marker({element:hub,opacityWhenCovered:'.94'}).setLngLat(coordinates(plan.gateway)).addTo(map)];
     for (const link of overview.links) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -452,14 +478,14 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       button.setAttribute('aria-label', `${t(link.node.name)} · ${fmt(link.meters)}`);
       button.title = t(link.node.name);
       button.onclick = () => select(link.node.id, false);
-      pins.push(new window.maplibregl.Marker({element:button}).setLngLat(coordinates(link.node)).addTo(map));
+      pins.push(new window.maplibregl.Marker({element:button,opacityWhenCovered:'.94'}).setLngLat(coordinates(link.node)).addTo(map));
     }
     paintSelection();
   }
 
   function mountLayers() {
     const kind = name => ['==',['get','kind'],name];
-    const stroke = ['case',['==',['get','status'],'trial'],'#208060','#a75426'];
+    const stroke = ['match',['get','status'],'trial','#17765e','blocked','#b9294f',['tight','weak'],'#bb6d0a','#777386'];
     map.addSource('signal-plan', {type:'geojson', data:overview.data});
     map.addLayer({id:'signal-field', type:'fill', source:'signal-plan', filter:kind('boundary'), paint:{'fill-color':'#a9dca0','fill-opacity':.21}});
     map.addLayer({id:'signal-outline', type:'line', source:'signal-plan', filter:kind('boundary'), paint:{'line-color':'#356950','line-width':2,'line-dasharray':[3,2]}});
@@ -470,7 +496,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     map.addLayer({id:'signal-links', type:'line', source:'signal-plan', filter:kind('link'), paint:{'line-color':stroke,'line-width':3,'line-dasharray':[2,1.5]}});
     map.addSource('signal-vegetation',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
     addVegetationLayers(map,'signal-vegetation','signal-vegetation','signal-tree-footprints');
-    map.addLayer({id:'signal-link-focus', type:'line', source:'signal-plan', filter:['all',kind('link'),['==',['get','id'],selected]], paint:{'line-color':'#4b32a0','line-width':5}});
+    map.addLayer({id:'signal-link-focus', type:'line', source:'signal-plan', filter:['all',kind('link'),['==',['get','id'],selected]], paint:{'line-color':stroke,'line-width':5,'line-dasharray':[2,1.2]}});
     const issuePaint={'circle-radius':7,'circle-color':'#b64343','circle-stroke-width':2,'circle-stroke-color':'#fff5ee'};
     map.addLayer({id:'signal-terrain-issue',type:'circle',source:'signal-plan',filter:['all',kind('terrain-issue'),['==',['get','id'],focusedNode()]],paint:issuePaint});
     map.addSource('signal-preview',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
@@ -498,7 +524,7 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
       try {
         const engine = await loadRenderer();
         if (!active()) { opening = null; return; }
-        map = new engine.Map({container:'signal-map', style:mapStyle, center:coordinates(plan.gateway), zoom:15,
+        map = new engine.Map({container:'signal-map', style:mapStyle(), center:coordinates(plan.gateway), zoom:15,
           renderWorldCopies:false, scrollZoom:false, maxZoom:20, attributionControl:{compact:true}});
         map.addControl(new engine.NavigationControl({showCompass:false}), 'top-right');
         map.addControl(new engine.ScaleControl({maxWidth:85, unit:'metric'}), 'bottom-left');
@@ -536,7 +562,8 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     const previousFocus = focusedNode();
     plan = getPlan();
     overview = signalOverview(plan, Boolean(pilot));
-    if (!overview.links.some(link => link.node.id === selected)) selected = '';
+    const chosen=getSelection();
+    selected=overview.links.some(link=>link.node.id===chosen)?chosen:'';
     defaultNode = overview.priority?.node.id || overview.links[0]?.node.id || '';
     renderText();
     renderList();
@@ -549,28 +576,33 @@ export function mountSignalOverview({getPlan, loadRenderer, mapStyle, localizeMa
     } else startMap();
     if (focusedNode() !== previousFocus) window.dispatchEvent(new Event('signal-focus'));
   }
-  $('[data-fit]').onclick = () => { selected = ''; paintSelection(); fitField(); window.dispatchEvent(new Event('signal-focus')); };
-  $('[data-signal-3d]').onclick = () => {
-    wants3D = !has3D();
+  $('[data-fit]').onclick = () => fitField();
+  function setViewPreference(value) {
+    wants3D = value;
+    if(!active()||!plan)return;
     if(wants3D&&coverReader===null)coverReader=undefined;
     if(wants3D&&terrainData===null)terrainData=undefined;
     terrainFailed = false;
     prepareTerrain();
     syncTerrain();
-  };
-  $('[data-signal-edit]').onclick=()=>openForest?.();
+  }
+  $('[data-signal-3d]').onclick = () => setView(terrainFailed || !wants3D);
+  $('[data-signal-canopy]').onclick = () => setCanopy(!getCanopy());
   $('[data-signal-scores]').onclick=()=>{
     const heading = $('.signal-list-header h2');
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:'start'});
   };
   window.addEventListener('hashchange', () => refresh({refit:true}));
-  window.addEventListener('plan-updated', () => refresh({refit:true}));
+  window.addEventListener('plan-updated', () => {terrainPoint=undefined;refresh({refit:true});});
   window.addEventListener('terrain-updated', () => refresh());
   document.addEventListener('filedlink-languagechange', () => { applyLabels(); refresh(); });
   refresh();
   return {
     getFocusedNode:focusedNode,
+    refreshCanopy(){if(active()&&map?.getSource('signal-plan')){syncCover(has3D()&&terrainKind==='gem');renderTerrainView();}},
+    setBasemap(){if(map?.getSource('signal-plan'))map.setStyle(mapStyle(),{diff:false});},
+    setView:setViewPreference,
     focusNode,
     setPreview(value) { preview=value; renderPreviewLabel(); syncPreview(); if(overview)paintSelection(); },
     showTerrainPoint(point) {

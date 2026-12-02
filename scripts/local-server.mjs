@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../dist/', import.meta.url));
 const files = resolve(root);
 const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.geojson':'application/geo+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.webp': 'image/webp', '.pdf': 'application/pdf',
 };
 const localHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };

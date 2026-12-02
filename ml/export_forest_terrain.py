@@ -22,6 +22,7 @@ OUTPUT = Path(__file__).resolve().parents[1] / "dist" / "forest-terrain"
 HALF_WORLD = 20037508.342789244
 TILE_SIZE = 256
 ZOOM = 16
+MIN_ZOOM = 14
 
 
 def read_source(cache):
@@ -60,28 +61,35 @@ def export_tiles(ground, affine, epsg):
     x, y = project.transform(LON, LAT)
     step = 2 * HALF_WORLD / (2**ZOOM)
     tx, ty = math.floor((x + HALF_WORLD) / step), math.floor((HALF_WORLD - y) / step)
-    tiles = OUTPUT / str(ZOOM)
-    for i in range(tx - 1, tx + 2):
-        (tiles / str(i)).mkdir(parents=True, exist_ok=True)
-        for j in range(ty - 1, ty + 2):
-            west, north = -HALF_WORLD + i * step, HALF_WORLD - j * step
-            grid = raster_transform(west, north - step, west + step, north, TILE_SIZE, TILE_SIZE)
-            pixels = np.full((TILE_SIZE, TILE_SIZE), np.nan, dtype=np.float32)
-            reproject(ground, pixels, src_transform=affine, src_crs=epsg, src_nodata=np.nan,
-                      dst_transform=grid, dst_crs=3857, dst_nodata=np.nan, resampling=Resampling.bilinear)
-            mask = np.isfinite(pixels)
-            if mask.mean() < .995:
-                raise ValueError(f"Terrain tile {i}/{j} has insufficient source coverage")
-            if not mask.all():
-                pixels = fillnodata(pixels, mask=mask.astype(np.uint8), max_search_distance=10)
-            if not np.isfinite(pixels).all():
-                raise ValueError(f"Terrain tile {i}/{j} has an unresolved gap")
-            encoded = np.rint((pixels + 10000) * 10).astype(np.uint32)
-            rgb = np.stack([encoded >> 16, encoded >> 8 & 255, encoded & 255], axis=-1).astype(np.uint8)
-            png_rgb(tiles / str(i) / f"{j}.png", rgb)
+    # The pitched camera also requests coarser terrain tiles near the horizon.
+    for z in range(MIN_ZOOM, ZOOM + 1):
+        stride = 2 ** (ZOOM - z)
+        for i in range((tx - 1) // stride, (tx + 1) // stride + 1):
+            for j in range((ty - 1) // stride, (ty + 1) // stride + 1):
+                target = OUTPUT / str(z) / str(i) / f"{j}.png"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                export_tile(ground, affine, epsg, step * stride, i, j, target)
     west, east = -HALF_WORLD + (tx - 1) * step, -HALF_WORLD + (tx + 2) * step
     south, north = HALF_WORLD - (ty + 2) * step, HALF_WORLD - (ty - 1) * step
     return transform_bounds(3857, 4326, west, south, east, north)
+
+
+def export_tile(ground, affine, epsg, step, i, j, target):
+    west, north = -HALF_WORLD + i * step, HALF_WORLD - j * step
+    grid = raster_transform(west, north - step, west + step, north, TILE_SIZE, TILE_SIZE)
+    pixels = np.full((TILE_SIZE, TILE_SIZE), np.nan, dtype=np.float32)
+    reproject(ground, pixels, src_transform=affine, src_crs=epsg, src_nodata=np.nan,
+              dst_transform=grid, dst_crs=3857, dst_nodata=np.nan, resampling=Resampling.bilinear)
+    mask = np.isfinite(pixels)
+    if mask.mean() < .995:
+        raise ValueError(f"Terrain tile {i}/{j} has insufficient source coverage")
+    if not mask.all():
+        pixels = fillnodata(pixels, mask=mask.astype(np.uint8), max_search_distance=10)
+    if not np.isfinite(pixels).all():
+        raise ValueError(f"Terrain tile {i}/{j} has an unresolved gap")
+    encoded = np.rint((pixels + 10000) * 10).astype(np.uint32)
+    rgb = np.stack([encoded >> 16, encoded >> 8 & 255, encoded & 255], axis=-1).astype(np.uint8)
+    png_rgb(target, rgb)
 
 
 def export_grid(data, affine, epsg, tile_bounds):
@@ -103,7 +111,7 @@ def export_grid(data, affine, epsg, tile_bounds):
         "epsg": epsg, "box": transform_bounds(epsg, 4326, left, south, east, top),
         "left": left, "top": top, "width": size, "height": size,
         "groundDm": decimetres("dtm"), "surfaceDm": decimetres("dsm"),
-        "tileBounds": tile_bounds, "tileZoom": ZOOM, "tileSize": TILE_SIZE,
+        "tileBounds": tile_bounds, "tileMinZoom": MIN_ZOOM, "tileZoom": ZOOM, "tileSize": TILE_SIZE,
     }
     (OUTPUT / "grid.json").write_text(json.dumps(grid, separators=(",", ":")) + "\n", encoding="utf-8")
 

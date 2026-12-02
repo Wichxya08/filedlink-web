@@ -4,7 +4,7 @@ import {compareSites} from './planning.js';
 import {previewPlan, suggestAdjustment} from './visual-advice-model.js';
 import {hillsideAlternate,hillsidePlot} from './hillside-example.js';
 
-function forestPlot() {
+export function forestPlot() {
   const origin = {lat:14.63055, lon:98.55875};
   const at = (x,y) => ll(-x,y,origin);
   // 200 m × 80 m = 16,000 m², or 10 rai.

@@ -85,7 +85,10 @@ export function mountTerrainPanel({getState,getFocus,getPreview,onChange,setHeig
   function refresh(force=false) {
     if (!active()) { if(status==='loading'){cancel();status='idle';} return; }
     const plan=getState();
-    if (!enabled(plan)||!plan.nodes.length) { render(); return; }
+    if (!enabled(plan)||!plan.nodes.length) {
+      if(status==='loading'){cancel();status='idle';}
+      render();return;
+    }
     const box=terrainRegion(plan,sensor(plan));
     if (!box) { if(status!=='uncovered'){cancel();changed('uncovered');} return; }
     if (!force && (coversTerrainRegion(loadedBox,box)&&status==='ready'||coversTerrainRegion(requestBox,box))) { render(); return; }
