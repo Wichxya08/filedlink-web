@@ -10,9 +10,10 @@ export const terrainCheck = a => a?.terrainStatus==='ready'&&a.minimum<0
   ? {fromReceiverM:round(a.d*a.worst.t),heightAboveGroundM:round(a.worst.surface-a.worst.terrain)} : null;
 
 export function buildBriefInput(savedPlan, focusedNodeId, proposal, topic, locale, question = '') {
-  const plan = proposal?.preview ? {...savedPlan,gateway:proposal.after} : savedPlan;
+  const trialLinks=proposal?.preview?new Map((proposal.afterLinks??[]).map(link=>[link.node.id,link])):null;
+  const plan = trialLinks ? {...savedPlan,gateway:proposal.after,nodes:savedPlan.nodes.map(n=>trialLinks.get(n.id)?.node??n)} : savedPlan;
   const links = plan.nodes.map(node => {
-    const trial = proposal?.preview && proposal.afterLinks?.find(link=>link.node.id===node.id);
+    const trial = trialLinks?.get(node.id);
     const {analysis,status} = trial || linkOutcome(plan,node);
     const score = estimateLinkScore(analysis,status);
     const obstruction = plan.obstacles.find(item => item.id === analysis.obstructions?.[0]?.id);

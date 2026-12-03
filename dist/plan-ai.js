@@ -1,4 +1,4 @@
-import {buildBriefInput,terrainCheck} from './advisor-context.js';
+import {buildBriefInput,terrainCheck} from './advisor-context.js?v=20261203-height';
 import {localServices} from './runtime.js';
 import {language, t} from './i18n.js';
 import {linkOutcome} from './visual-advice-model.js';
@@ -79,7 +79,7 @@ function baseline(data) {
     nextStep:(receiver?.inNoGo||receiver?.status==='blocked'||target?.status==='blocked'?placementAction:null)??(data.topic === 'placement' && movement
       ? L(`${change.preview?'แบบที่กำลังลองคือ':'ลอง'}${movement} โดยคงเซนเซอร์ไว้จุดเดิม · ระยะ ${name} ${distanceChange}`,`${change.preview?'Your preview':'Try this layout'}: ${movement}, keeping sensors in place. Planned distance for ${name}: ${distanceChange}.`)
       : data.topic === 'test' ? L('วางบอร์ดที่ตำแหน่งและความสูงในแผน ใช้ค่าตั้งเดียวกันทุกครั้ง','Place the boards at the planned locations and heights. Use the same settings for each run.')
-      : change?.preview && link.status==='trial' ? L(`ลองส่งจากจุดเดิม โดยตั้งเสาตัวรับที่ ${data.receiverHeightM} ม. ตามที่ลองในแผน`,`Try a packet test at the same sensor with the receiver mast at the preview height of ${data.receiverHeightM} m.`)
+      : change?.preview && link.status==='trial' ? L(`ลองส่งจากจุดเดิมด้วยความสูงที่ทดลอง ตัวรับ ${data.receiverHeightM} ม. และจุดวัด ${link.heightM} ม.`,`Try a packet test with the receiver at ${data.receiverHeightM} m and the sensor at ${link.heightM} m.`)
       : placementAction??L(...actions[link.status])),
     verification:previous,
   };

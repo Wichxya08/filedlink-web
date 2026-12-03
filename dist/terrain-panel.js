@@ -1,5 +1,7 @@
 import {language,t} from './i18n.js';
-import {analyze,xy} from './model.js';
+import {xy} from './model.js';
+import {linkOutcome} from './visual-advice-model.js';
+import {heightFeedback,syncMastSlider} from './height-feedback.js';
 import {coversTerrainRegion,createTerrainSampler,padTerrainRegion,terrainRegion,terrainSections} from './terrain-grid.js';
 import {formatLinkDistance} from './signal-overview-model.js';
 import {terrainProvenance} from './terrain-provenance.js';
@@ -57,7 +59,8 @@ export function mountTerrainPanel({getState,getFocus,getPreview,onChange,setHeig
     <p class="terrain-status" role="status"></p><button type="button" class="button quiet terrain-load" hidden></button>
     <div class="terrain-result" hidden><p class="terrain-layout-status"></p><dl class="terrain-metrics"></dl><div class="terrain-chart-area"></div><p class="terrain-legend"></p>
     <p class="terrain-verdict" aria-live="polite"></p><button type="button" class="button quiet terrain-locate" hidden></button>
-    <label class="terrain-height"><span></span><input type="range" min="0" step="0.5"><output></output></label>
+    <label class="terrain-height"><span></span><input type="range" min="0" step="0.5" aria-describedby="terrain-height-feedback"><output></output></label>
+    <p class="height-feedback" id="terrain-height-feedback"></p>
     <button type="button" class="button quiet terrain-review" hidden></button>
     </div><p class="terrain-source"></p><a class="terrain-example" href="./?example=forest#advisor" hidden></a>`;
   const $=selector=>panel.querySelector(selector);
@@ -137,11 +140,13 @@ export function mountTerrainPanel({getState,getFocus,getPreview,onChange,setHeig
   }
 
   function render() {
-    if(!active())return;
+    if(location.hash!=='#advisor')return;
     const plan=getState(),node=sensor(plan), terrain=context(), state={...plan,terrain};
-    const a=node?analyze(plan.gateway,node,state):null;
     const preview=getPreview();
-    const proposed=preview&&node?preview.after.find(link=>link.node.id===node.id)?.analysis:null;
+    const baseline=preview?.before.find(link=>link.node.id===node?.id)??(node?linkOutcome(state,node):null);
+    const a=baseline?.analysis;
+    const trial=preview?.after.find(link=>link.node.id===node?.id);
+    const proposed=trial?.analysis;
     const b=['ready','incomplete'].includes(proposed?.terrainStatus)?proposed:null;
     const focus=b??a;
     const known=focus?.samples?.filter(point=>point.hasElevation).length??0;
@@ -198,8 +203,9 @@ export function mountTerrainPanel({getState,getFocus,getPreview,onChange,setHeig
     locate.onclick=()=>onLocate(worst);
     const slider=$('.terrain-height input');
     $('.terrain-height').hidden=!(focus.gatewayElevationKnown&&focus.nodeElevationKnown);
-    slider.max=Math.min(10,100-plan.gateway.height);
-    slider.value=preview?preview.height-plan.gateway.height:0;
+    syncMastSlider(slider,plan.gateway.height,preview?.height??plan.gateway.height);
+    slider.setAttribute('aria-valuetext',metres(preview?.height??plan.gateway.height));
+    $('#terrain-height-feedback').textContent=heightFeedback(trial??baseline,trial?baseline:null,language);
     $('.terrain-height span').textContent=L('ลองปรับความสูงเสาตัวรับ','Try a different bridge height');
     $('.terrain-height output').textContent=preview?`${metres(plan.gateway.height)} → ${metres(preview.height)}`:metres(plan.gateway.height);
     const review=$('.terrain-review');

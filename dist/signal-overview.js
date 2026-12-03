@@ -2,6 +2,7 @@ import {language, t} from './i18n.js';
 import {coordinates, formatLinkDistance, signalOverview,pilotLinkComparison} from './signal-overview-model.js';
 import {deliveryPercent} from './field-pilot-model.js';
 import {estimateLinkScore,FULL_CLEARANCE,FULL_RESERVE_DB} from './link-score.js';
+import {previewHeights} from './height-feedback.js';
 import {coversForestField,forestRelief,regionalTerrain,forestTerrainSource,loadForestTerrain,loadForestCover,woodlandFrame} from './forest-data.js';
 import {forestCells,forestVegetationFeatures} from './forest-3d-model.js';
 import {addVegetationLayers,emphasizeCanopy} from './vegetation-layers.js';
@@ -117,7 +118,7 @@ export function mountSignalOverview({getPlan, getSelection, onSelect, getView, s
     $('[data-fit]').textContent = L('ดูทั้งสวน', 'Fit field');
     $('.signal-list-header h2').textContent = L('คะแนนสัญญาณ LoRa', 'LoRa link score');
     $('.signal-list-header p').textContent = overview.links.length
-      ? preview ? L(`คะแนนทดลองที่ความสูงตัวรับ ${preview.height} ม. · เลือกจุดเพื่อเทียบกับแผนเดิม`, `Preview scores at a receiver height of ${preview.height} m · Select a sensor to compare with the saved plan.`)
+      ? preview ? L('คะแนนทดลอง · ','Preview scores · ')+previewHeights(preview,language)
         : L('คะแนนแผนปัจจุบัน 1–10 · เลือกเซนเซอร์เพื่อเทียบคะแนนแผนทดลอง', 'Current plan scores from 1–10 · Select a sensor to compare a preview.')
       : L('เพิ่มจุดวัดบนแผนที่เพื่อประเมินสัญญาณ', 'Add a sensor on the map to estimate its link.');
     $('.signal-score-method summary').textContent = L('คะแนนมาจากไหน?', 'How is the score calculated?');
@@ -208,7 +209,7 @@ export function mountSignalOverview({getPlan, getSelection, onSelect, getView, s
     const title = first ? (explicit ? L('จุดวัดที่เลือก · ', 'Selected sensor · ') : L('เริ่มที่ ', 'Start with ')) + t(first.node.name)
       : overview.links.length ? L('แผนนี้มีผลทดสอบครบทุกจุดแล้ว', 'Every planned sensor has a recorded result')
       : L('เพิ่มจุดที่อยากวัดในสวน', 'Add a spot you want to monitor');
-    const copy = first ? [preview ? L(`ทดลองเสา ${preview.height} ม.`,`Preview at ${preview.height} m`) : '', first.score ? L(`คะแนนประมาณ ${scoreText(first.score)}`,`Estimated ${scoreText(first.score)}`) : '',
+    const copy = first ? [preview ? L('ทดลอง · ','Preview · ')+previewHeights(preview,language) : '', first.score ? L(`คะแนนประมาณ ${scoreText(first.score)}`,`Estimated ${scoreText(first.score)}`) : '',
       L(`${fmt(first.meters)} จากตัวรับ`,`${fmt(first.meters)} from the receiver`),L(...labels[first.status])].filter(Boolean).join(' · ')
       : overview.links.length ? L('เลือกจุดจากรายการเพื่อดูผล', 'Select a sensor to see its result.')
       : L('เลือกอย่างน้อย 1 จุด แล้วกลับมาเช็กสัญญาณ', 'Place at least one sensor, then check the link.');
@@ -247,7 +248,7 @@ export function mountSignalOverview({getPlan, getSelection, onSelect, getView, s
     if (next) next.onclick = () => {
       if (selected !== first.node.id) select(first.node.id, true);
       if (adjustFirst) return openOptions(first.node.id);
-      if (first.status === 'trial') return recordTest(first.node.id,preview?.trial.gateway);
+      if (first.status === 'trial') return recordTest(first.node.id,preview);
       const target = $('.signal-selected');
       target.scrollIntoView({block:'nearest'});
       target.querySelector('.signal-primary')?.focus({preventScroll:true});
@@ -284,7 +285,7 @@ export function mountSignalOverview({getPlan, getSelection, onSelect, getView, s
       ${evidenceView(link.evidence)}
       <div class="signal-next-actions">${adjustFirst?adjust+record:record+adjust}</div>`;
     detail.querySelector('.signal-adjust').onclick = () => openOptions(link.node.id);
-    detail.querySelector('.signal-record').onclick = () => recordTest(link.node.id,preview?.trial.gateway);
+    detail.querySelector('.signal-record').onclick = () => recordTest(link.node.id,preview);
   }
 
   function focusNode(id, bringIntoView = false) {
@@ -316,7 +317,7 @@ export function mountSignalOverview({getPlan, getSelection, onSelect, getView, s
   function renderPreviewLabel() {
     const label = $('.signal-legend-preview');
     label.hidden = !preview;
-    label.textContent = preview ? L(`แผนทดลอง · ตัวรับสูง ${preview.height} ม.`,`Preview · receiver height ${preview.height} m`)
+    label.textContent = preview ? L('แผนทดลอง · ','Preview · ')+previewHeights(preview,language)
       + (preview.moved>=1 ? L(' · วงโปร่งคือตำแหน่งเดิม',' · hollow marker shows saved location') : '') : '';
   }
 
@@ -613,7 +614,7 @@ export function mountSignalOverview({getPlan, getSelection, onSelect, getView, s
     setPreview(value) {
       preview=value;
       terrainPoint=undefined;
-      if(savedPlan && active())paintPlan();
+      if(savedPlan && active()){savedPlan=getPlan();paintPlan();}
     },
     showTerrainPoint(point) {
       terrainPoint=point;

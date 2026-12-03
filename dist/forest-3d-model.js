@@ -22,11 +22,11 @@ function between(a,b,t){
   return {lon:a.lon+(b.lon-a.lon)*t,lat:a.lat+(b.lat-a.lat)*t};
 }
 
-export function forestLinks(plan,sample,cover,extraHeight=0){
+export function forestLinks(plan,sample,cover,extraHeight=0,outcomes){
   const gateway={...plan.gateway,height:Math.min(100,plan.gateway.height+extraHeight)};
   const state={...plan,gateway,terrain:{status:'ready',sample}};
   return plan.nodes.map((node,index)=>{
-    const {analysis:profile,status:outcome}=linkOutcome(state,node);
+    const {analysis:profile,status:outcome}=outcomes?.[index]??linkOutcome(state,node);
     if(profile.invalid)return {node,gateway,index,profile,status:'unknown',score:null,treeMeters:0,coverMeters:0,complete:false};
     const slices=Math.max(1,Math.ceil(profile.d/5));
     let known=0,trees=0;

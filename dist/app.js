@@ -1,16 +1,17 @@
 import {linkOutcome} from './visual-advice-model.js';
-import {mountPlanAI} from './plan-ai.js?v=20261203-live';
+import {heightFeedback} from './height-feedback.js';
+import {mountPlanAI} from './plan-ai.js?v=20261203-height';
 import {mountFloodMap} from './flood-map.js';
 import {mountFarmScenarios} from './farm-scenarios.js';
-import {mountVisualAdvice} from './visual-advice.js';
+import {mountVisualAdvice} from './visual-advice.js?v=20261203-height';
 import {installJourney} from './journey.js';
 import {fieldAt} from './map-links.js';
 import {installEasyFlow} from './easy-flow.js';
 import {mountSpotScore} from './spot-score-ui.js';
-import {mountSignalOverview} from './signal-overview.js?v=20261203-live';
-import {mountTerrainPanel} from './terrain-panel.js?v=20261202-woodland';
+import {mountSignalOverview} from './signal-overview.js?v=20261203-height';
+import {mountTerrainPanel} from './terrain-panel.js?v=20261203-height';
 import {mountObstacleMap} from './obstacle-map.js';
-import {mountForest3D} from './forest-3d.js?v=20261203-live';
+import {mountForest3D} from './forest-3d.js?v=20261203-height';
 import {loadForestTerrain,fieldTopoStyle,coversForestField} from './forest-data.js';
 import {createPilotExample,forestPlot} from './field-pilot-model.js?v=20261202';
 import {formatLinkDistance,pilotLayoutForPlan,pilotReceiver,pilotLinkComparison} from './signal-overview-model.js';
@@ -38,7 +39,7 @@ else optionalFont?.addEventListener('load',()=>{optionalFont.media='all';},{once
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let pinPending=null, pendingMarker=null, mapPreview=null, focusMapOnOpen=false,targetPickNodeId='';
 const markers=[];
-let renderAdvisor=()=>{},floodMap=null,obstacleMap=null,forest3D=null,signalView,terrainPanel,radioPanel,orchardPanel,placementPanel;
+let renderAdvisor=()=>{},floodMap=null,obstacleMap=null,forest3D=null,signalView,visualAdvice,terrainPanel,radioPanel,orchardPanel,placementPanel;
 let presentationTerrain;
 function analyzedPlan(){
   let terrain=terrainPanel?.context()??{status:'loading',revision:0};
@@ -77,7 +78,7 @@ let state=pilot?structuredClone(pilot.original):forestPlot(),undo=[],selected='g
 const focusKey=KEY+'-focus',viewKey=KEY+'-view';
 let chosenLink='';
 let movingPinId='';
-let storageOK=true,savedPlan=false,savedView,pendingMapHeight=null;
+let storageOK=true,savedPlan=false,savedView;
 let highlightCrowns=woodlandDemo&&restoredDemo?.canopy===true;
 if(woodlandDemo){
  if(restoredDemo?.plan){
@@ -179,7 +180,7 @@ function save(){
  }
 }
 function update(persist=true){
-  pendingMapHeight=null;
+  visualAdvice?.clearPreview();
   if(tool==='move')setTool('inspect');
   if(chosenLink&&!state.nodes.some(n=>n.id===chosenLink)){
     chosenLink='';
@@ -221,6 +222,44 @@ if(!pilot)window.addEventListener('storage',event=>{
 });
 function item(id=selected){return [state.gateway,...state.nodes,...state.obstacles,...(state.trees??[]),...(state.receiverSites??[])].find(n=>n.id===id);}
 function node(){return state.nodes.find(n=>n.id===linkId)||state.nodes[0];}
+const heightInput=$('#item-height'),heightPanel=document.createElement('div');
+heightPanel.className='pin-height-result';heightPanel.dataset.localized='';
+heightPanel.innerHTML='<p id="item-height-feedback" class="height-feedback" role="status"></p><button type="button" class="button quiet small" hidden></button>';
+$('#height-label').after(heightPanel);
+heightInput.setAttribute('aria-describedby','item-height-feedback');
+function displayedPinHeight(pin,preview){
+ if(pin===state.gateway&&preview)return preview.height;
+ if(preview?.sensorHeight?.id===pin.id)return preview.sensorHeight.height;
+ return pin.height;
+}
+function renderPinHeight(preview=visualAdvice?.getPreview()){
+ const pin=item(),sensor=state.nodes.find(n=>n.id===selected);
+ heightPanel.hidden=!pin||(!sensor&&pin!==state.gateway);
+ if(heightPanel.hidden)return;
+ const focus=sensor??node(),message=heightPanel.querySelector('p'),reset=heightPanel.querySelector('button');
+ const changed=displayedPinHeight(pin,preview)!==pin.height;
+ reset.hidden=!changed&&heightInput.validity.valid;
+ reset.textContent=L('คืนความสูงเดิม','Reset height');
+ if(!heightInput.validity.valid){
+   message.textContent=L('ใส่ความสูง 0.5–100 ม. ทีละ 0.5 ม. เพื่อดูคะแนน','Enter 0.5–100 m in steps of 0.5 m to see the score.');
+   return;
+ }
+ const link=preview?.after.find(row=>row.node.id===focus?.id)??(focus?linkOutcome(analyzedPlan(),focus):null);
+ const baseline=preview?.before.find(row=>row.node.id===focus?.id);
+ message.textContent=focus?t(focus.name)+' · '+heightFeedback(link,baseline,language):L('เพิ่มจุดวัดเพื่อดูคะแนน','Add a sensor to see the score.');
+ if(changed)message.textContent+=' · '+L('ผลทดลอง · กดบันทึกเพื่อเก็บความสูงนี้','Preview · Save changes to keep this height.');
+}
+heightInput.addEventListener('input',()=>{
+ const pin=item();
+ if(pin!==state.gateway&&!state.nodes.includes(pin))return;
+ visualAdvice?.setPinHeight(pin.id,heightInput.validity.valid?heightInput.valueAsNumber:pin.height);
+ renderPinHeight();
+});
+heightPanel.querySelector('button').onclick=()=>{
+ const pin=item();
+ heightInput.value=pin.height;visualAdvice.setPinHeight(pin.id,pin.height);
+ renderPinHeight();heightInput.focus();
+};
 function canDragPin(id){return tool==='inspect' && (id!==state.gateway.id || !woodlandDemo || editingDemo);}
 function setTool(kind){
  floodMap?.leaveInspection();obstacleMap?.leave();forest3D?.leaveInspection();closePinMenu();tool=kind;
@@ -292,7 +331,9 @@ function renderUI(){
  $('#item-name').value=n.name;
  $('#item-lat').value=n.lat.toFixed(6);
  $('#item-lon').value=n.lon.toFixed(6);
- $('#item-height').value=n.height;
+ const preview=visualAdvice?.getPreview();
+ heightInput.value=displayedPinHeight(n,preview);
+ renderPinHeight(preview);
  const obstacle=state.obstacles.includes(n);
  $('#obstacle-fields').hidden=!obstacle;
  if(obstacle){$('#item-category').value=n.category;$('#item-width').value=n.width;}
@@ -312,7 +353,7 @@ function renderProfile(){
   const n=node();
   const plan=analyzedPlan();
   if(!n){$('#profile').textContent=t('เพิ่มจุดวัดเพื่อเปรียบเทียบสัญญาณ');$('#link-summary').textContent='';return;}
-  const a=analyze(plan.gateway,n,plan);
+  const a=visualAdvice?.getPreview()?.after.find(link=>link.node.id===n.id)?.analysis??analyze(plan.gateway,n,plan);
   if(a.invalid){$('#profile').textContent=a.reason;$('#link-summary').textContent='';return;}
   const known=a.terrainStatus==='ready';
   const number=(value,unit)=>Number.isFinite(value)?value.toFixed(1)+' '+unit:'—';
@@ -542,6 +583,7 @@ function feature(type,coordinates,properties={}){
   return {type:'Feature',geometry:{type,coordinates},properties};
 }
 function geometry(){
+  const preview=visualAdvice?.getPreview(),base=analyzedPlan();
   const features=[...orchardFeatures(state.trees),...placementFeatures(state)];
   if(state.boundary.length>=3){
     features.push(feature('Polygon',[[...state.boundary,state.boundary[0]].map(lngLat)],{kind:'boundary'}));
@@ -551,9 +593,9 @@ function geometry(){
     const corners=[ll(-w,-w,o),ll(w,-w,o),ll(w,w,o),ll(-w,w,o)];
     features.push(feature('Polygon',[[...corners,corners[0]].map(lngLat)],{kind:'obstacle',id:o.id,height:o.height}));
   }
-  for(const n of state.nodes){
-    const result=linkOutcome(analyzedPlan(),n);
-    features.push(feature('LineString',[lngLat(state.gateway),lngLat(n)],{kind:'link',status:result.status,focused:n.id===linkId}));
+  for(const [index,n] of state.nodes.entries()){
+    const result=preview?.after[index]?.node.id===n.id?preview.after[index]:linkOutcome(base,n);
+    features.push(feature('LineString',[lngLat(preview?.trial.gateway??state.gateway),lngLat(n)],{kind:'link',status:result.status,focused:n.id===linkId}));
     if(mapPreview&&n.id===linkId){
       features.push(feature('LineString',[lngLat(mapPreview),lngLat(n)],{kind:'preview-link'}));
       features.push(feature('Point',lngLat(mapPreview),{kind:'preview-gateway'}));
@@ -789,7 +831,28 @@ $('.skip').addEventListener('click',event=>{
 });
 document.addEventListener('filedlink-languagechange',setPageTitle);
 function download(name,data,type){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-$$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));$('#link-select').onchange=e=>{setLinkFocus(e.target.value);renderProfile();};$('#item-form').onsubmit=e=>{e.preventDefault();const n=item();const lat=Number($('#item-lat').value),lon=Number($('#item-lon').value),height=Number($('#item-height').value);const name=$('#item-name').value.trim();if(!name)return toast('กรุณาตั้งชื่อจุดนี้');if(n===state.gateway&&insideNoGo({lat,lon},state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));checkpoint();Object.assign(n,{lat,lon,height,name});if(state.obstacles.includes(n))Object.assign(n,{width:Number($('#item-width').value),category:$('#item-category').value});if(state.trees?.some(tree=>tree.id===n.id))Object.assign(n,orchardPanel.readFields());if(state.nodes.some(node=>node.id===n.id)||state.receiverSites.some(site=>site.id===n.id))Object.assign(n,placementPanel.readFields(n));if(state.receiverSites.includes(n)&&state.gateway.siteId===n.id)Object.assign(state.gateway,{lat:n.lat,lon:n.lon,height:n.height});try{validate(state);}catch(err){state=JSON.parse(undo.pop().plan);return toast(err.message);}if(!inside(n,state.boundary))toast('จุดนี้อยู่นอกสวน กรุณาปรับขอบสวนหรือย้ายจุด');update();};
+$$('[data-tool]').forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
+$('#link-select').onchange=e=>{setLinkFocus(e.target.value);renderProfile();};
+$('#item-form').onsubmit=event=>{
+ event.preventDefault();
+ const pin=item(),preview=visualAdvice?.getPreview(),height=heightInput.valueAsNumber;
+ const heightChanged=(pin===state.gateway||state.nodes.includes(pin))&&pin.height!==height;
+ const name=$('#item-name').value.trim();
+ if(!name)return toast('กรุณาตั้งชื่อจุดนี้');
+ // The form displays rounded coordinates. A height-only edit must keep the surveyed location.
+ const coordinate=(input,value)=>input.value===value.toFixed(6)?value:input.valueAsNumber;
+ const lat=coordinate($('#item-lat'),pin.lat),lon=coordinate($('#item-lon'),pin.lon);
+ if(pin===state.gateway&&insideNoGo({lat,lon},state.noGoAreas))return toast(t('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง'));
+ checkpoint();Object.assign(pin,{lat,lon,height,name});
+ if(state.obstacles.includes(pin))Object.assign(pin,{width:Number($('#item-width').value),category:$('#item-category').value});
+ if(state.trees.includes(pin))Object.assign(pin,orchardPanel.readFields());
+ if(state.nodes.includes(pin)||state.receiverSites.includes(pin))Object.assign(pin,placementPanel.readFields(pin));
+ if(state.receiverSites.includes(pin)&&state.gateway.siteId===pin.id)Object.assign(state.gateway,{lat,lon,height});
+ try{validate(state);}catch(err){state=JSON.parse(undo.pop().plan);return toast(err.message);}
+ if(!inside(pin,state.boundary))toast('จุดนี้อยู่นอกสวน กรุณาปรับขอบสวนหรือย้ายจุด');
+ update();
+ if(heightChanged&&preview)visualAdvice.keepOtherTrial(preview,pin.id);
+};
 function deleteSelectedPin(){
   const target=item();
   if(!target||target===state.gateway)return;
@@ -1095,20 +1158,29 @@ function openPlacementOptions(id){
  $('#signal-options').scrollIntoView({block:'start'});
 }
 
-function applyReceiverPreview(gateway){
- checkpoint();state.gateway={...gateway};state.choice=null;update();toast('ปรับแผนแล้ว กดย้อนกลับบนแผนที่ได้');
+function applyHeightPreview(preview){
+ if(!preview?.changed)return;
+ checkpoint();state.gateway={...preview.trial.gateway};
+ const sensor=preview.sensorHeight&&state.nodes.find(n=>n.id===preview.sensorHeight.id);
+ if(sensor)sensor.height=preview.sensorHeight.height;
+ state.choice=null;update();toast('ปรับแผนแล้ว กดย้อนกลับบนแผนที่ได้');
 }
-const visualAdvice=mountVisualAdvice({
+visualAdvice=mountVisualAdvice({
  getState:analyzedPlan,
  getFocus:()=>signalView?.getFocusedNode()||linkId,
  setFocus:setLinkFocus,
  showOnMap:showAdviceOnMap,
- applyGateway:applyReceiverPreview,
+ applyPreview:applyHeightPreview,
  recordTest:id=>{signalView?.focusNode(id);openFieldTest(id);},
  practice:Boolean(pilot),
  onPreview:preview=>{
    signalView?.setPreview(preview);
-   if(pendingMapHeight===null)forest3D?.setPreview(preview?.trial.gateway);
+   forest3D?.setPreview(preview);
+   if(currentPage==='planner'){
+     const pin=item();
+     if(pin&&document.activeElement!==heightInput)heightInput.value=displayedPinHeight(pin,preview);
+     refreshGeometry();renderProfile();renderPinHeight(preview);
+   }
    window.dispatchEvent(new Event('signal-preview'));
  },
 });
@@ -1122,7 +1194,7 @@ signalView=mountSignalOverview({
  mapStyle, getCanopy:()=>highlightCrowns, setCanopy,
  localizeMap,
   pilot:pilot?{...pilot,layout:activePilotLayout,select:selectPilotLayout}:null,
-  recordTest:(id,gateway)=>{if(gateway)applyReceiverPreview(gateway);openFieldTest(id);},
+  recordTest:(id,preview)=>{if(preview)applyHeightPreview(preview);openFieldTest(id);},
  openOptions:openPlacementOptions,
 });
 $('#pin-advice').onclick=()=>signalView.focusNode(linkId);
@@ -1146,7 +1218,7 @@ mountPlanAI({
    const preview=visualAdvice.getPreview();
    if(preview)return {before:state.gateway,after:preview.trial.gateway,preview:true,beforeLinks:preview.before,afterLinks:preview.after,
      readyBefore:preview.before.filter(link=>link.ready).length,readyAfter:preview.after.filter(link=>link.ready).length,
-     moveM:preview.moved,raiseM:preview.height-state.gateway.height};
+     moveM:preview.moved,raiseM:Math.max(0,preview.height-state.gateway.height)};
    const layout=activePilotLayout();
    if(pilot&&layout){
      const terrain=terrainPanel.context();
@@ -1213,14 +1285,10 @@ floodMap=mountFloodMap({getViewer:()=>viewer,home:fit,closeMenu:closePinMenu});
 obstacleMap=mountObstacleMap({getViewer:()=>viewer,prepareInspection:()=>setTool('inspect')});
 forest3D=mountForest3D({getMap:()=>viewer,getPlan:()=>state,prepareInspection:()=>setTool('inspect'),hillside,
   exampleKind:pilot?.kind,getFocus:()=>chosenLink,onSelect:select,onReview:reviewSignal,
-  getCanopy:()=>highlightCrowns,setCanopy,onHeightTrial:value=>{pendingMapHeight=value;}});
+  getCanopy:()=>highlightCrowns,setCanopy,onHeightTrial:visualAdvice.setHeight});
 forest3D.setView(view3D);
-window.addEventListener('hashchange',()=>{
-  if(location.hash==='#advisor'&&pendingMapHeight!==null){
-    const height=pendingMapHeight;pendingMapHeight=null;
-    visualAdvice.useMapHeight(height);
-  }
-});
+document.addEventListener('filedlink-languagechange',()=>renderPinHeight());
+window.addEventListener('terrain-updated',()=>{if(currentPage==='planner')renderPinHeight();});
 
 let sensorModule;
 function loadSensorPage() {

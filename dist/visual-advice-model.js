@@ -6,15 +6,20 @@ export function linkOutcome(s,n){
    a.blocked?'blocked':!a.clear?'tight':a.modeledMargin<0?'weak':'trial';
  return {node:n,analysis:a,status,ready:status==='trial'};
 }
-export function previewPlan(s,{add=0,position=null}={}){
+export function previewPlan(s,{add=0,position=null,sensorHeight=null}={},before=s.nodes.map(n=>linkOutcome(s,n))){
  const height=Math.min(100,Math.max(.5,s.gateway.height+Number(add||0)));
  const gateway={...s.gateway,height,...(position?{lat:position.lat,lon:position.lon}:{})};
  if(position?.siteId)gateway.siteId=position.siteId;
  else if(position && distance(s.gateway,gateway)>=0.25)delete gateway.siteId;
- const trial={...s,gateway};
- const before=s.nodes.map(n=>linkOutcome(s,n)),after=s.nodes.map(n=>linkOutcome(trial,n));
+ const sensor=sensorHeight&&s.nodes.find(n=>n.id===sensorHeight.id);
+ const changedSensor=sensor&&Number.isFinite(sensorHeight.height)&&sensorHeight.height>=.5&&sensorHeight.height<=100&&sensorHeight.height!==sensor.height
+   ? {id:sensor.id,height:sensorHeight.height}:null;
+ const nodes=changedSensor?s.nodes.map(n=>n.id===changedSensor.id?{...n,height:changedSensor.height}:n):s.nodes;
+ const receiverChanged=height!==s.gateway.height||gateway.lat!==s.gateway.lat||gateway.lon!==s.gateway.lon;
+ const trial={...s,gateway,nodes};
+ const after=nodes.map((n,i)=>receiverChanged||n!==s.nodes[i]?linkOutcome(trial,n):before[i]);
  return {trial,before,after,moved:distance(s.gateway,gateway),height,
-  changed:height!==s.gateway.height||gateway.lat!==s.gateway.lat||gateway.lon!==s.gateway.lon,
+  changed:receiverChanged||Boolean(changedSensor),sensorHeight:changedSensor,
   improved:after.filter((r,i)=>r.ready&&!before[i].ready).map(r=>r.node.id),
   worse:after.filter((r,i)=>!r.ready&&before[i].ready).map(r=>r.node.id)};
 }

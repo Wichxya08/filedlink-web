@@ -11,6 +11,8 @@ import {forestCells,forestCover,forestElevation,forestLinks,forestFeatures,fores
 import {signalOverview} from './dist/signal-overview-model.js';
 import {linkOutcome,previewPlan} from './dist/visual-advice-model.js';
 import {buildBriefInput} from './dist/advisor-context.js';
+import {heightFeedback,syncMastSlider} from './dist/height-feedback.js';
+import {testSnapshot} from './dist/experiment-context.js';
 
 const load=file=>JSON.parse(readFileSync(new URL(file,import.meta.url)));
 const grid=load('./dist/forest-terrain/grid.json');
@@ -157,6 +159,65 @@ test('dragging and resetting the forest mast keeps map, score, risk and Gemini f
   assert.equal(saved.gateway.height,5);
   const missing={...saved,terrain:{status:'incomplete',sample:()=>null}};
   assert.ok(signalOverview(missing,true,previewPlan(missing,{add:10})).links.every(l=>l.status==='unknown'&&l.score===null));
+});
+
+test('a sensor height draft updates its own score, 3D mast and evidence before saving',()=>{
+  const sample=forestElevation(grid,proj4);
+  const plan={...forestPlot(),terrain:{status:'ready',sample,provenance:{id:'test-grid'}}};
+  const sensor=plan.nodes[2];
+  plan.tests=[{nodeId:sensor.id,snapshot:testSnapshot(plan,sensor),sent:100,received:90,real:true,time:'2026-11-17T10:00:00Z'}];
+  const old=signalOverview(plan);
+  assert.equal(old.links[2].score.value,7);
+  assert.equal(old.links[2].evidence.current,plan.tests[0]);
+  const draft=previewPlan(plan,{sensorHeight:{id:sensor.id,height:12}});
+  const view=signalOverview(plan,false,draft);
+  assert.equal(draft.changed,true);
+  assert.equal(plan.nodes[2].height,2);
+  assert.equal(draft.height,plan.gateway.height);
+  assert.equal(draft.trial.nodes[2].height,12);
+  assert.deepEqual(view.links.slice(0,2),old.links.slice(0,2));
+  assert.equal(view.links[2].score.value,10);
+  assert.equal(view.links[2].evidence.current,undefined);
+  const paths=forestLinks(draft.trial,sample,cover);
+  assert.equal(paths[2].score.value,view.links[2].score.value);
+  assert.ok(forestFeatures(draft.trial,paths,[],sensor.id).features.some(f=>f.properties.kind==='node'&&f.properties.height===12));
+  const proposal={preview:true,before:plan.gateway,after:draft.trial.gateway,beforeLinks:draft.before,afterLinks:draft.after,readyBefore:1,readyAfter:2,moveM:0,raiseM:0};
+  const brief=buildBriefInput(plan,sensor.id,proposal,'priority','en');
+  assert.equal(brief.links[2].heightM,12);
+  assert.equal(brief.links[2].score,10);
+  assert.equal(brief.links[2].measuredTest,null);
+  assert.match(heightFeedback(draft.after[2],draft.before[2],'en'),/7\/10 → 10\/10/);
+  const combined=previewPlan(plan,{add:1,sensorHeight:draft.sensorHeight});
+  assert.equal(combined.trial.gateway.height,6);
+  assert.equal(combined.trial.nodes[2].height,12);
+  for(const height of [2,0,101,NaN]){
+    const reset=previewPlan(plan,{sensorHeight:{id:sensor.id,height}});
+    assert.equal(reset.changed,false);
+    assert.equal(reset.trial.nodes,plan.nodes);
+    assert.equal(signalOverview(plan,false,reset).links[2].score.value,7);
+  }
+  assert.equal(previewPlan(plan,{sensorHeight:{id:'deleted',height:15}}).changed,false);
+});
+
+test('height controls show changing clearance even between score thresholds and withhold missing estimates',()=>{
+  const plan={...forestPlot(),terrain:{status:'ready',sample:forestElevation(grid,proj4)}};
+  const original=previewPlan(plan),half=previewPlan(plan,{add:.5}),one=previewPlan(plan,{add:1});
+  const text=(p,i)=>heightFeedback(p.after[i],p.changed?p.before[i]:null,'en');
+  assert.match(text(original,2),/7\/10.*0\.57 m/);
+  assert.match(text(half,2),/7\/10.*0\.31 m/);
+  assert.match(text(one,2),/7\/10 → 8\/10/);
+  assert.match(heightFeedback(one.after[2],one.before[2],'th'),/คะแนนประเมิน 7\/10 → 8\/10/);
+  const capped=previewPlan(plan,{add:10});
+  assert.match(text(capped,0),/1\/10/);
+  assert.notEqual(text(capped,0),text(original,0));
+  const missing=previewPlan({...plan,terrain:{status:'loading'}},{sensorHeight:{id:plan.nodes[2].id,height:12}});
+  assert.match(text(missing,2),/Score unavailable/);
+  const slider={};
+  for(const height of [.5,5,15,90]){
+    syncMastSlider(slider,5,height);
+    assert.equal(slider.value,height-5);
+    assert.ok(slider.min<=slider.value&&slider.max>=slider.value);
+  }
 });
 
 test('the 3D view and advisor agree for both forest receiver locations',()=>{

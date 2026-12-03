@@ -1,4 +1,5 @@
 import {language,t} from './i18n.js';
+import {heightFeedback,previewHeights,syncMastSlider} from './height-feedback.js';
 import {formatLinkDistance} from './signal-overview-model.js';
 import {forestCells,forestFeatures,forestLinks,forestVegetationFeatures,woodlandViewpoint} from './forest-3d-model.js';
 import {addVegetationLayers,emphasizeCanopy} from './vegetation-layers.js';
@@ -48,8 +49,9 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
         <button class="button small forest-locate" type="button" hidden></button>
       </div>
       <div class="forest-study-actions"><label class="forest-study-height"><span></span>
-        <input type="range" min="0" max="12" step="0.5" value="0"><output></output>
+        <input type="range" min="0" max="10" step="0.5" value="0" aria-describedby="forest-height-feedback"><output></output>
       </label><button class="button small forest-inspect" type="button" aria-pressed="true"></button></div>
+      <p class="height-feedback" id="forest-height-feedback"></p>
       <p class="forest-study-point" aria-live="polite"></p>
       <p class="forest-study-method"></p>
     </div>`;
@@ -66,7 +68,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
   exampleLink.className='forest-example-link';exampleLink.dataset.localized='';
   exampleLink.href='./?example=forest&view=3d#planner';
   note.after(exampleLink);
-  let enabled=false,data,request,error=false,links=[],cells,vegetation=[],focus='',extra=0,trialPosition,previewDirty=false,inspecting=false,point;
+  let enabled=false,data,request,error=false,links=[],cells,vegetation=[],focus='',preview=null,previewDirty=false,inspecting=false,point;
   let covered=false,cellKey='',woodlandPoint,treeCount=0,needsFrame=true,vegetationSource,hadMesh;
   let cameraMap,pendingCamera;
   toolbar.querySelector('.forest-closeup').onclick=()=>{
@@ -125,7 +127,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
     if(needsFrame&&!planner.hidden)frameField();
     const mesh=showTreeModels(map,'forest-plant-mesh','field-links',cells.points,true,forestRelief,getCanopy());
     if(hadMesh!==mesh||!vegetation){vegetation=mesh?cells.patches:forestVegetationFeatures(cells);vegetationSource=undefined;hadMesh=mesh;}
-    const features=forestFeatures(getPlan(),links,[],focus);
+    const features=forestFeatures(preview?.trial??getPlan(),links,[],focus);
     const source=map.getSource(DATA);
     if(source)source.setData(features);
     else{
@@ -181,9 +183,9 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
 
   function drawPoint(){
     const readout=toolbar.querySelector('span');
-    toolbar.classList.toggle('has-height-trial',extra>0);
-    if(extra>0&&!inspecting){
-      readout.textContent=L('ทดลองเพิ่มความสูงเสา ','Mast height preview +')+metres(extra);
+    toolbar.classList.toggle('has-height-trial',Boolean(preview));
+    if(preview&&!inspecting){
+      readout.textContent=L('ทดลอง · ','Preview · ')+previewHeights(preview,language);
       return;
     }
     if(!point||!data){
@@ -211,10 +213,13 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
     const link=links.find(l=>l.node.id===focus);
     const box=$('.forest-study-detail');
     box.hidden=!link;
+    const feedback=$('#forest-height-feedback');
+    feedback.hidden=!link;
     if(!link)return;
     const {profile,status,treeMeters,coverMeters}=link;
+    feedback.textContent=t(link.node.name)+' · '+heightFeedback({analysis:profile,status},preview?.before.find(record=>record.node.id===focus),language);
     box.dataset.status=status;
-    box.querySelector('h3').textContent=(extra>0||trialPosition?L('ผลทดลอง · ','Preview · '):'')+t(link.node.name)+' · '+labels()[status];
+    box.querySelector('h3').textContent=(preview?L('ผลทดลอง · ','Preview · '):'')+t(link.node.name)+' · '+labels()[status];
     $('.forest-study-numbers').textContent=[
       L('ระยะจากตัวรับ ','From receiver ')+formatLinkDistance(profile.d,language),
       link.score?L('คะแนนประเมิน ','Estimated score ')+link.score.value+'/10':'',
@@ -312,14 +317,15 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
       button.dataset.status=link.status;
       button.setAttribute('aria-pressed',String(link.node.id===focus));
       button.textContent=`${i+1}. ${t(link.node.name)} · ${formatLinkDistance(link.profile.d,language)} · `+
-        (extra>0||trialPosition?L('ทดลอง ','Preview '):'')+(link.score?link.score.value+'/10':'—');
+        (preview?L('ทดลอง ','Preview '):'')+(link.score?link.score.value+'/10':'—');
       button.title=labels()[link.status];
     });
     const height=$('.forest-study-height');
     height.querySelector('span').textContent=L('ลองเพิ่มความสูงเสาตัวรับ','Try raising the receiver mast');
-    height.querySelector('input').max=Math.min(10,100-getPlan().gateway.height);
-    height.querySelector('input').value=extra;
-    height.querySelector('output').textContent=`${metres(getPlan().gateway.height)} → ${metres(getPlan().gateway.height+extra)}`;
+    const savedHeight=getPlan().gateway.height,shownHeight=preview?.height??savedHeight;
+    syncMastSlider(height.querySelector('input'),savedHeight,shownHeight);
+    height.querySelector('input').setAttribute('aria-valuetext',metres(shownHeight));
+    height.querySelector('output').textContent=`${metres(savedHeight)} → ${metres(shownHeight)}`;
     $('.forest-inspect').textContent=inspecting?L('กลับไปวางหมุด','Return to placing pins'):L('แตะดูความสูง','Inspect terrain');
     $('.forest-inspect').setAttribute('aria-pressed',String(inspecting));
     const inspectionToggle=toolbar.querySelector('.forest-inspection-toggle');
@@ -346,8 +352,8 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
       woodlandPoint=woodland.point;treeCount=woodland.count;
       cellKey=key;vegetationSource=undefined;
     }
-    const measuredFrom=trialPosition?{...plan,gateway:{...plan.gateway,...trialPosition}}:plan;
-    links=forestLinks(measuredFrom,data.sample,data.cover,extra);
+    const sharedLinks=preview&&preview.trial.terrain?.sample===data.sample?preview.after:undefined;
+    links=forestLinks(preview?.trial??plan,data.sample,data.cover,0,sharedLinks);
     previewDirty=false;
     const chosen=getFocus();
     if(links.some(link=>link.node.id===chosen))focus=chosen;
@@ -369,7 +375,7 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
       }).catch(()=>{error=true;render();}).finally(()=>{request=undefined;});
   }
 
-  $('.forest-study-height input').oninput=event=>{trialPosition=undefined;extra=Number(event.target.value);onHeightTrial(extra);update();};
+  $('.forest-study-height input').oninput=event=>onHeightTrial(Number(event.target.value));
   function setInspectionMode(next){
     if(next===inspecting)return;
     if(next)prepareInspection();
@@ -378,15 +384,11 @@ export function mountForest3D({getMap,getPlan,prepareInspection,hillside=false,e
   $('.forest-inspect').onclick=()=>setInspectionMode(!inspecting);
   toolbar.querySelector('.forest-inspection-toggle').onclick=()=>setInspectionMode(!inspecting);
   document.addEventListener('filedlink-languagechange',render);
-  window.addEventListener('plan-updated',()=>{extra=0;trialPosition=undefined;point=undefined;update();});
+  window.addEventListener('plan-updated',()=>{point=undefined;update();});
   window.addEventListener('hashchange',()=>{if(previewDirty&&!planner.hidden)update();});
   return {setView,restore,refreshCanopy(){render();restore();},showField:()=>frameField(true),hasFramed:()=>enabled&&covered&&!needsFrame,getFocusedNode:()=>enabled&&covered?focus:'',
-    setPreview(gateway){
-      const base=getPlan().gateway;
-      const height=gateway?gateway.height-base.height:0;
-      const position=gateway&&(gateway.lat!==base.lat||gateway.lon!==base.lon)?{lat:gateway.lat,lon:gateway.lon}:undefined;
-      if(height===extra&&position?.lat===trialPosition?.lat&&position?.lon===trialPosition?.lon)return;
-      extra=height;trialPosition=position;point=undefined;previewDirty=true;
+    setPreview(value){
+      preview=value;point=undefined;previewDirty=true;
       if(!planner.hidden)update();
     },
     focusNode(id){if(id!==focus&&links.some(link=>link.node.id===id)){focus=id;render();restore();}},
