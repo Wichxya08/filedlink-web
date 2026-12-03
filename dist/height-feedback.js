@@ -23,10 +23,15 @@ export function heightFeedback(link,baseline,language){
   if(!score)return en?'Score unavailable · Check terrain coverage and radio settings.':'ยังประเมินคะแนนไม่ได้ · ตรวจข้อมูลระดับพื้นที่และการตั้งค่าวิทยุ';
   const before=baseline&&estimateLinkScore(baseline.analysis,baseline.status);
   const points=before&&before.value!==score.value?`${before.value}/10 → ${score.value}/10`:`${score.value}/10`;
-  const clearance=link.analysis.minimum;
+  return [en?'Estimated score '+points:'คะแนนประเมิน '+points,clearanceFeedback(link,language)].filter(Boolean).join(' · ');
+}
+
+export function clearanceFeedback(link,language){
+  const clearance=link?.analysis.minimum;
+  if(link?.analysis.terrainStatus!=='ready'||!Number.isFinite(clearance))return '';
+  const en=language==='en';
   const metres=new Intl.NumberFormat(en?'en':'th-TH',{maximumFractionDigits:2}).format(Math.abs(clearance));
-  const space=clearance<0
+  return clearance<0
     ?(en?`Needs ${metres} m more clearance`:`แนวสัญญาณยังขาดระยะเผื่อ ${metres} ม.`)
     :(en?`${metres} m of clearance to spare`:`แนวสัญญาณมีระยะเผื่อเหลือ ${metres} ม.`);
-  return [en?'Estimated score '+points:'คะแนนประเมิน '+points,space].join(' · ');
 }

@@ -12,11 +12,89 @@ import {signalOverview} from './dist/signal-overview-model.js';
 import {linkOutcome,previewPlan} from './dist/visual-advice-model.js';
 import {buildBriefInput} from './dist/advisor-context.js';
 import {heightFeedback,syncMastSlider} from './dist/height-feedback.js';
+import {capturePlacements,comparePlacementScore,resolvePlacementScores,restorePlacementScores} from './dist/placement-scores.js';
 import {testSnapshot} from './dist/experiment-context.js';
 
 const load=file=>JSON.parse(readFileSync(new URL(file,import.meta.url)));
 const grid=load('./dist/forest-terrain/grid.json');
 const cover=forestCover(load('./dist/obstacle-example.json'));
+
+test('the satellite profile keeps each first placement through previews, applying, and reopening',()=>{
+  const plan=forestPlot(),terrain={status:'ready',sample:forestElevation(grid,proj4)};
+  capturePlacements(plan);
+  assert.equal(plan.placementScores.pending.length,1);
+  assert.equal(resolvePlacementScores(plan,terrain),true);
+  assert.deepEqual(plan.placementScores.records.map(record=>record.value),[1,10,7]);
+  assert.deepEqual(plan.placementScores.pending,[]);
+  const preview=add=>previewPlan({...plan,terrain},{add}).after[2];
+  for(const [raise,expected] of [[0,7],[1,8],[4,9],[10,10],[0,7]]){
+    const {initial,current,delta}=comparePlacementScore(plan,preview(raise));
+    assert.deepEqual([initial,current,delta],[7,expected,expected-7]);
+  }
+  plan.gateway.height=9;
+  capturePlacements(plan);
+  const loaded=JSON.parse(JSON.stringify(plan));
+  restorePlacementScores(loaded);
+  const current=linkOutcome({...loaded,terrain},loaded.nodes[2]);
+  assert.equal(comparePlacementScore(loaded,current).delta,2);
+  assert.equal(comparePlacementScore(loaded,current).reference.receiverHeight,5);
+  assert.equal(comparePlacementScore(loaded,preview(6)).delta,3);
+  const lower=previewPlan({...loaded,terrain},{add:-8}).after[2];
+  const lowerComparison=comparePlacementScore(loaded,lower);
+  assert.deepEqual([lowerComparison.initial,lowerComparison.current,lowerComparison.delta],[7,3,-4]);
+
+  const newNode={...loaded.nodes[2],id:'new-sensor',height:12};
+  loaded.nodes.push(newNode);
+  capturePlacements(loaded);
+  resolvePlacementScores(loaded,terrain);
+  assert.equal(loaded.placementScores.records.at(-1).receiverHeight,9);
+  assert.equal(loaded.placementScores.records.at(-1).value,10);
+  const beforeDelete=JSON.stringify(loaded);
+  const removed=removePin(loaded,newNode.id);
+  capturePlacements(removed);
+  assert.ok(!removed.placementScores.records.some(record=>record.id===newNode.id));
+  const undone=JSON.parse(beforeDelete);
+  restorePlacementScores(undone);
+  assert.equal(comparePlacementScore(undone,linkOutcome({...undone,terrain},newNode)).initial,10);
+});
+
+test('delayed terrain scores the original layout; legacy and unavailable references stay honest',()=>{
+  const plan=forestPlot(),terrain={status:'ready',sample:forestElevation(grid,proj4)};
+  capturePlacements(plan);
+  const gap={status:'ready',sample:()=>null};
+  assert.equal(resolvePlacementScores(plan,gap),false);
+  plan.gateway.height=15;
+  plan.gateway.lon=plan.nodes[0].lon;
+  plan.gateway.lat=plan.nodes[0].lat;
+  plan.nodes[2].height=12;
+  plan.radio.sensitivity=null;
+  const reloaded=JSON.parse(JSON.stringify(plan));
+  restorePlacementScores(reloaded);
+  assert.equal(resolvePlacementScores(reloaded,terrain),true);
+  const unknown=comparePlacementScore(reloaded,linkOutcome({...reloaded,terrain},reloaded.nodes[2]));
+  assert.deepEqual([unknown.initial,unknown.current,unknown.delta],[7,null,null]);
+  assert.deepEqual([unknown.reference.receiverHeight,unknown.reference.sensorHeight],[5,2]);
+  assert.equal(resolvePlacementScores(reloaded,terrain),false);
+
+  const legacy=forestPlot();
+  legacy.gateway.height=15;
+  const legacyDemo=structuredClone(legacy);
+  restorePlacementScores(legacy);
+  restorePlacementScores(legacyDemo,forestPlot());
+  for(const item of [legacy,legacyDemo])resolvePlacementScores(item,terrain);
+  assert.deepEqual(legacy.placementScores.records.map(r=>r.source),['saved','saved','saved']);
+  assert.equal(legacy.placementScores.records[2].value,10);
+  assert.equal(legacyDemo.placementScores.records[2].source,'placed');
+  assert.equal(legacyDemo.placementScores.records[2].value,7);
+  const unknownAtPlacement=forestPlot();
+  unknownAtPlacement.radio.sensitivity=null;
+  capturePlacements(unknownAtPlacement);
+  resolvePlacementScores(unknownAtPlacement,terrain);
+  unknownAtPlacement.radio=forestPlot().radio;
+  capturePlacements(unknownAtPlacement);
+  const available=comparePlacementScore(unknownAtPlacement,linkOutcome({...unknownAtPlacement,terrain},unknownAtPlacement.nodes[2]));
+  assert.deepEqual([available.initial,available.current,available.delta],[null,7,null]);
+});
 
 test('the first field has woodland instances inside the boundary and a distinct shrub mesh',()=>{
   const plan=forestPlot();

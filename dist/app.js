@@ -9,7 +9,8 @@ import {fieldAt} from './map-links.js';
 import {installEasyFlow} from './easy-flow.js';
 import {mountSpotScore} from './spot-score-ui.js';
 import {mountSignalOverview} from './signal-overview.js?v=20261203-height';
-import {mountTerrainPanel} from './terrain-panel.js?v=20261203-height';
+import {mountTerrainPanel} from './terrain-panel.js?v=20261203-reference';
+import {capturePlacements,resolvePlacementScores,restorePlacementScores} from './placement-scores.js';
 import {mountObstacleMap} from './obstacle-map.js';
 import {mountForest3D} from './forest-3d.js?v=20261203-height';
 import {loadForestTerrain,fieldTopoStyle,coversForestField} from './forest-data.js';
@@ -78,7 +79,7 @@ let state=pilot?structuredClone(pilot.original):forestPlot(),undo=[],selected='g
 const focusKey=KEY+'-focus',viewKey=KEY+'-view';
 let chosenLink='';
 let movingPinId='';
-let storageOK=true,savedPlan=false,savedView;
+let storageOK=true,savedPlan=false,savedView,storedPlanText;
 let highlightCrowns=woodlandDemo&&restoredDemo?.canopy===true;
 if(woodlandDemo){
  if(restoredDemo?.plan){
@@ -93,7 +94,7 @@ if(!pilot){
  try{
   const saved=localStorage.getItem(KEY);
   savedView=localStorage.getItem(viewKey);
-  if(saved){state=validate(JSON.parse(saved));savedPlan=true;
+  if(saved){state=validate(JSON.parse(saved));savedPlan=true;storedPlanText=saved;
     const previous=localStorage.getItem(focusKey);
     if(state.nodes.some(n=>n.id===previous))chosenLink=linkId=previous;
   }
@@ -108,6 +109,8 @@ function normalizeExampleNames(plan){
  return plan;
 }
 normalizeExampleNames(state);
+if(savedPlan||restoredDemo?.plan)restorePlacementScores(state,pilot?.original);
+else capturePlacements(state);
 if(pilot){
  normalizeExampleNames(pilot.original);
  normalizeExampleNames(pilot.revised);
@@ -172,14 +175,32 @@ function saveDemo(){
 function save(){
  if(pilot){saveDemo();$('#save-status').textContent='การแก้ตัวอย่างมีผลเฉพาะหน้านี้';return;}
  try{
-  localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;savedPlan=true;
+  const serialized=JSON.stringify(state);
+  localStorage.setItem(KEY,serialized);storedPlanText=serialized;storageOK=true;savedPlan=true;
   $('#save-status').textContent='บันทึกในเครื่องนี้แล้ว · '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
  }catch{
   storageOK=false;
   $('#save-status').textContent='บันทึกในเครื่องไม่ได้ กรุณาเก็บไฟล์แผน';
  }
 }
+window.addEventListener('terrain-updated',()=>{
+  if(!resolvePlacementScores(state,analyzedPlan().terrain))return;
+  if(demoSession){saveDemo();return;}
+  if(!pilot&&savedPlan){
+    try{
+      // Terrain arrives asynchronously. Keep a newer edit from another tab.
+      if(localStorage.getItem(KEY)!==storedPlanText)return;
+      const stored=JSON.parse(storedPlanText);
+      stored.placementScores=state.placementScores;
+      const serialized=JSON.stringify(stored);
+      localStorage.setItem(KEY,serialized);
+      storedPlanText=serialized;
+    }catch{storageOK=false;}
+  }
+});
 function update(persist=true){
+  capturePlacements(state);
+  resolvePlacementScores(state,analyzedPlan().terrain);
   visualAdvice?.clearPreview();
   if(tool==='move')setTool('inspect');
   if(chosenLink&&!state.nodes.some(n=>n.id===chosenLink)){
@@ -212,8 +233,23 @@ if(!pilot)window.addEventListener('storage',event=>{
   if(event.key!==KEY&&event.key!==null)return;
   try{
     const saved=localStorage.getItem(KEY);
-    const next=saved?validate(JSON.parse(saved)):forestPlot();
-    next.mode='flat';state=normalizeExampleNames(next);savedPlan=Boolean(saved);undo=[];
+    if(saved&&saved===storedPlanText)return;
+    const data=saved?JSON.parse(saved):null;
+    if(data&&storedPlanText){
+      const previous=JSON.parse(storedPlanText);
+      previous.placementScores=data.placementScores;
+      if(JSON.stringify(previous)===saved){
+        // A reference finished loading elsewhere. Preserve local previews and undo.
+        restorePlacementScores(data);
+        storedPlanText=saved;state.placementScores=data.placementScores;
+        window.dispatchEvent(new Event('terrain-updated'));
+        return;
+      }
+    }
+    const next=data?validate(data):forestPlot();
+    next.mode='flat';
+    if(saved)restorePlacementScores(next);
+    state=normalizeExampleNames(next);savedPlan=Boolean(saved);storedPlanText=saved;undo=[];
     selected=state.gateway.id;
     const id=localStorage.getItem(focusKey);
     if(state.nodes.some(n=>n.id===id))rememberLink(id,false);
@@ -930,7 +966,7 @@ const noCandidateReason=targetBlocked
 $('#candidates').innerHTML=best.length?`<div class="comparison-heading"><div><span class="section-label">${L('เปรียบเทียบจากแผนของคุณ','Compared with your field plan')}</span><h2>${L('สามจุดเริ่มต้นที่ควรไปสำรวจ','Three receiver sites to inspect')}</h2></div><span class="evidence-badge">${L('ค่าประเมิน • ยังไม่ใช่ผลวัดจริง','Estimated · not a field measurement')}</span></div><p class="helper">${state.receiverSites.length?L('เปรียบเทียบเฉพาะจุดที่คุณปักไว้ ตัดเขตห้ามติดตั้งและจุดที่ไม่มีไฟ/อินเทอร์เน็ต/ทางเข้าออก','Only your pinned sites are compared. Restricted areas and sites without power, internet or access are excluded.'):L('เรียงจุดบนตารางแผนที่ไม่เกิน 25 จุด โดยตัดเขตห้ามติดตั้งออก ใช้ความสูงเสาเดิม และยังต้องสำรวจไฟ อินเทอร์เน็ต และทางเข้าหน้างาน','Up to 25 grid points are ranked with restricted areas excluded. The current mast height is used; survey power, internet and access before installation.')}</p><div class="candidate-grid">`+best.map((c,i)=>`<article class="comparison-card"><div class="candidate-number">0${i+1}</div><h3>${esc(t(c.name||L(`ตัวเลือก ${i+1}`,`Option ${i+1}`)))}</h3><p class="coordinate-label">${c.lat.toFixed(6)}, ${c.lon.toFixed(6)}</p><div class="comparison-metric"><b>${c.clear}/${state.nodes.length}</b><span>${L('แนวที่ผ่านเกณฑ์ในแบบจำลอง','Links meeting the model screen')}</span></div><div class="comparison-metric"><b>${c.mean.toFixed(0)} m</b><span>${L('ระยะเฉลี่ยถึงจุดวัด','Average distance to sensors')}</span></div><p class="candidate-reason">${candidateSiteAdvice(c)}</p><details><summary>${L('ดูเหตุผลทีละจุดวัด','Review each sensor link')}</summary>${c.links.map(l=>`<div class="candidate-link"><strong>${esc(t(l.name))}</strong><span>${l.d.toFixed(0)} m · ${l.clear&&l.modeledMargin>=0&&l.canopyUsable?L('ผ่านเกณฑ์ในแบบจำลอง','meets the model screen'):L('ควรตรวจหน้างาน','needs a field check')}</span></div>`).join('')}</details><button class="button" data-candidate="${i}">${L('เลือกจุดนี้และดูบนแผนที่ ↗','Use this site and show it on the map ↗')}</button></article>`).join('')+'</div>':`<p class="paper">${esc(noCandidateReason)}</p>`;
 $$('[data-candidate]').forEach(btn=>btn.onclick=()=>{const rank=+btn.dataset.candidate+1,c=best[rank-1];checkpoint();Object.assign(state.gateway,{lat:c.lat,lon:c.lon,height:c.height??state.gateway.height});if(c.siteId)state.gateway.siteId=c.siteId;else delete state.gateway.siteId;state.choice={rank,key:planKey(analyzedPlan()),selectedAt:new Date().toISOString()};selected=state.gateway.id;update();location.hash='planner';fit();toast(L('เลือกแผนแล้ว ตรวจข้อจำกัดที่เหลือและบันทึกผลทดสอบจริง','Site selected. Review remaining constraints and record a real field test'));});
 };
-$('#export').onclick=()=>download('field-atlas-plan.json',JSON.stringify(state,null,2),'application/json');$('#import').onclick=()=>$('#import-file').click();$('#import-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2000000)throw Error('ไฟล์แผนต้องเล็กกว่า 2 MB');const data=validate(JSON.parse(await f.text()));checkpoint();state=data;state.mode='flat';selected=state.gateway.id;update();fit();toast('เปิดไฟล์แผนแล้ว');}catch(err){toast('เปิดไฟล์ไม่ได้: '+err.message);}finally{e.target.value='';}};
+$('#export').onclick=()=>download('field-atlas-plan.json',JSON.stringify(state,null,2),'application/json');$('#import').onclick=()=>$('#import-file').click();$('#import-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2000000)throw Error('ไฟล์แผนต้องเล็กกว่า 2 MB');const data=validate(JSON.parse(await f.text()));data.mode='flat';restorePlacementScores(data);checkpoint();state=data;selected=state.gateway.id;update();fit();toast('เปิดไฟล์แผนแล้ว');}catch(err){toast('เปิดไฟล์ไม่ได้: '+err.message);}finally{e.target.value='';}};
 const resetDialog=$('#map-reset-dialog');
 $('#reset-plan').onclick=()=>{
   closePinMenu();

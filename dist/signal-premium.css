@@ -331,6 +331,22 @@ html[lang="th"] #signal-overview .signal-heading h1 {
 .terrain-sensor select { min-width: 0; max-width: 72%; min-height: 36px; padding: 5px 9px; border: 1px solid #b7cebb; border-radius: 8px; background: #fff; color: inherit; }
 .satellite-terrain [hidden], .terrain-status:empty, .terrain-chart-area:empty, .terrain-legend:empty, .terrain-verdict:empty { display: none; }
 .terrain-status:not(:empty) { margin-top: 8px; }
+.terrain-scores { margin: 14px 0 8px; }
+.terrain-score-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.terrain-score-heading h3 { margin: 0; font-size: .98rem; }
+.terrain-score-delta { padding: 3px 9px; border-radius: 20px; background: #e6ebe4; color: #405445; font-size: .85rem; font-weight: 650; }
+.terrain-score-delta[data-direction="up"] { background: #daf0e3; color: #175738; }
+.terrain-score-delta[data-direction="down"] { background: #f9e2d9; color: #873b27; }
+.terrain-score-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 8px 0; }
+.terrain-score-pair > div { min-width: 0; padding: 9px 12px; border: 1px solid #cedacd; border-radius: 12px; background: #fff; }
+.terrain-score-pair [data-layout="now"] { background: #eaf2ec; border-color: #b6cbba; }
+.terrain-score-pair dt, .terrain-score-pair small { font-size: .85rem; line-height: 1.4; overflow-wrap: anywhere; }
+.terrain-score-pair dd { margin: 2px 0 0; }
+.terrain-score-pair strong, .terrain-score-pair small { display: block; }
+.terrain-score-pair strong { font-size: clamp(1.5rem,3.6vw,2rem); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.terrain-score-pair small { margin-top: 3px; color: #43584a; }
+.terrain-adjust { margin: 0 0 12px; }
+.terrain-adjust .height-feedback:empty { display: none; }
 .terrain-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 10px 0; }
 .terrain-metrics div { min-width: 0; padding: 7px 8px; border-radius: 9px; background: #e7efe4; }
 .terrain-metrics dt { font-size: .73rem; }
