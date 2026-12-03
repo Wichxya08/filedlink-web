@@ -4,7 +4,7 @@ import test from 'node:test';
 import './dist/vendor/terrain/proj4.js';
 const proj4 = globalThis.proj4;
 import {createPilotExample,forestPlot} from './dist/field-pilot-model.js';
-import {inside,example} from './dist/model.js';
+import {inside,example,ll,nextSensorName,relocatePin,removePin} from './dist/model.js';
 import {coversForestField} from './dist/forest-data.js';
 import {plantMesh} from './dist/tree-mesh.js';
 import {forestCells,forestCover,forestElevation,forestLinks,forestFeatures,forestVegetationFeatures} from './dist/forest-3d-model.js';
@@ -92,6 +92,42 @@ test('a gap in elevation cannot become a clear forest route',()=>{
   const plan=createPilotExample('forest').original;
   const links=forestLinks(plan,()=>null,()=>0);
   assert.deepEqual(links.map(l=>l.status),['unknown','unknown','unknown']);
+});
+
+test('adding another sensor after a deletion keeps a distinct name in either language',()=>{
+  assert.equal(nextSensorName([]),'จุดวัด 01');
+  assert.equal(nextSensorName([{name:'Gate'},{name:'จุดวัด 03'}]),'จุดวัด 04');
+  assert.equal(nextSensorName([{name:'Sensor 03'},{name:'จุดวัด 04'}]),'จุดวัด 05');
+});
+
+test('moving one sensor changes its link on both maps and deleting it preserves the other sensors and records',()=>{
+  const original=createPilotExample('forest').original;
+  const sensor=original.nodes[2],target=ll(1,0,sensor),sample=forestElevation(grid,proj4);
+  const plan={...original,terrain:{status:'ready',sample},
+    nodes:original.nodes.map(n=>n.id===sensor.id?{...n,target}:n),
+    tests:[{nodeId:sensor.id,nodeName:sensor.name,time:'2026-11-17T10:00:00Z',sent:100,received:93,real:false,rssi:null,snr:null,notes:''}]};
+  const moved=relocatePin(plan,sensor.id,ll(3,0,plan.nodes[1]));
+  const before=signalOverview(plan,true),after=signalOverview(moved,true);
+  assert.deepEqual([before.links[2].score.value,Math.round(before.links[2].meters)],[7,160]);
+  assert.deepEqual([after.links[2].score.value,Math.round(after.links[2].meters)],[10,89]);
+  assert.equal(forestLinks(moved,sample,cover)[2].score.value,10);
+  assert.deepEqual(after.links.slice(0,2),before.links.slice(0,2));
+  assert.equal(moved.gateway,plan.gateway);
+  assert.deepEqual(moved.nodes[2],{...plan.nodes[2],...ll(3,0,plan.nodes[1])});
+  assert.equal(relocatePin(moved,sensor.id,moved.nodes[2]),moved);
+  assert.throws(()=>relocatePin(moved,sensor.id,ll(5000,0,plan.gateway)),/ขอบสวน/);
+  assert.equal(relocatePin(moved,'no-such-pin',moved.nodes[0]),moved);
+  const removed=removePin(moved,sensor.id);
+  assert.equal(removed.tests,plan.tests);
+  assert.equal(removed.gateway,plan.gateway);
+  assert.equal(removed.nodes.length,2);
+  assert.ok(!signalOverview(removed,true).data.features.some(f=>f.properties.id===sensor.id));
+  assert.equal(removePin(removed,plan.gateway.id),removed);
+  assert.equal(removePin(removed,sensor.id),removed);
+  const empty=removed.nodes.reduce((state,pin)=>removePin(state,pin.id),removed);
+  assert.equal(signalOverview(empty,true).links.length,0);
+  assert.equal(empty.tests,plan.tests);
+  assert.equal(plan.nodes.length,3);
 });
 
 test('dragging and resetting the forest mast keeps map, score, risk and Gemini facts together',()=>{

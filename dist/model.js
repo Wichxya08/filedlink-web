@@ -3,7 +3,7 @@ import {validateBoundary} from './plan-geometry.js';
 import {diffractionLoss} from './link-score.js';
 import {canopyProfile,validateTrees} from './orchard-model.js';
 import {validateCanopyRecords} from './canopy-calibration.js';
-import {validatePlacement} from './placement-model.js';
+import {insideNoGo,validatePlacement} from './placement-model.js';
 
 export const ORIGIN={lat:14.07,lon:100.60};
 export const DEFAULT_RADIO=dr124Radio();
@@ -14,6 +14,52 @@ export function ground(p,mode){if(mode!=='demo')return 0;const {x,y}=xy(p);retur
 export function fresnel(f,d1,d2){return d1+d2>0?Math.sqrt((299792458/(f*1e6))*d1*d2/(d1+d2)):0;}
 export function fspl(m,mhz){return 32.44+20*Math.log10(Math.max(m,1)/1000)+20*Math.log10(mhz);}
 export function inside(p,polygon){let hit=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];if((a.lat>p.lat)!==(b.lat>p.lat)&&p.lon<(b.lon-a.lon)*(p.lat-a.lat)/(b.lat-a.lat)+a.lon)hit=!hit;}return hit;}
+function pinCollection(plan,id){
+  return ['nodes','obstacles','trees','receiverSites'].find(key=>plan[key]?.some(pin=>pin.id===id));
+}
+
+export function nextSensorName(nodes){
+  const names=new Set(nodes.map(node=>node.name.trim().replace(/^Sensor\s+/i,'จุดวัด ')));
+  let number=nodes.length+1;
+  let name;
+  do {
+    name='จุดวัด '+String(number).padStart(2,'0');
+    number++;
+  } while(names.has(name));
+  return name;
+}
+
+export function relocatePin(plan,id,{lat,lon}){
+  const receiver=id===plan.gateway.id;
+  const group=receiver?null:pinCollection(plan,id);
+  if(!receiver&&!group)return plan;
+  const point={lat,lon};
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)||!inside(point,plan.boundary))throw Error('เลือกตำแหน่งใหม่ภายในขอบสวน');
+  const linkedSite=group==='receiverSites'&&plan.gateway.siteId===id;
+  if((receiver||linkedSite)&&insideNoGo(point,plan.noGoAreas))throw Error('ตำแหน่งนี้อยู่ในเขตห้ามติดตั้ง');
+  const pin=receiver?plan.gateway:plan[group].find(pin=>pin.id===id);
+  if(pin.lat===lat&&pin.lon===lon)return plan;
+  const moved={...pin,...point};
+  if(receiver){
+    delete moved.siteId;
+    return {...plan,gateway:moved};
+  }
+  const result={...plan,[group]:plan[group].map(other=>other.id===id?moved:other)};
+  if(linkedSite)result.gateway={...plan.gateway,...point,height:moved.height};
+  return result;
+}
+
+export function removePin(plan,id){
+  if(id===plan.gateway.id)return plan;
+  const group=pinCollection(plan,id);
+  if(!group)return plan;
+  const result={...plan,[group]:plan[group].filter(pin=>pin.id!==id)};
+  if(group==='receiverSites'&&plan.gateway.siteId===id){
+    result.gateway={...plan.gateway};
+    delete result.gateway.siteId;
+  }
+  return result;
+}
 // Clip the link against the same local square used to draw an obstacle.
 function obstacleInterval(g,n,o){
   const from=xy(g,o),to=xy(n,o),half=o.width/2;

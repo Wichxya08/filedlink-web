@@ -503,6 +503,8 @@ const pairs = `
 กด Undo เพื่อคืนแผนเดิมได้|Use Undo to restore your plan.
 ลบหมุดนี้|Delete pin
 ลบหมุดแล้ว · กด Undo เพื่อคืนหมุด|Pin deleted · Use Undo to restore it
+เลือกตำแหน่งใหม่ภายในขอบสวน|Choose a new spot inside the field boundary.
+แตะจุดใหม่ภายในแปลง|Tap the new spot inside the field.
 ล้างเซนเซอร์แล้ว · กด Undo เพื่อคืนแผน|Sensors cleared · Use Undo to restore them
 โหลดแผนตัวอย่างแล้ว · กด Undo เพื่อคืนแผน|Example loaded · Use Undo to restore your plan
 ลองปรับแผนและดูรายละเอียดการทดสอบ|Placement options and field tests

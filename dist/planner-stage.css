@@ -254,6 +254,24 @@
 #planner #pin-menu #pin-edit-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; }
 #planner #pin-menu #pin-edit-actions :is(button, a) { flex: 1 1 auto; text-align: center; }
 
+#sensor-pin-tools:not([hidden]) {
+  display:flex; flex:0 0 auto; flex-wrap:wrap; align-items:center; gap:4px 12px;
+  padding:5px 10px; border-block:1px solid #d9e2da; color:#203e31; background:#f6f9f5;
+}
+#sensor-pin-label { flex:1 1 145px; font-size:.85rem; font-weight:650; overflow-wrap:anywhere; }
+#sensor-pin-tools .sensor-pin-buttons { display:flex; flex-wrap:wrap; gap:4px; }
+#sensor-pin-tools button {
+  min-height:38px; padding:4px 12px; border:1px solid #bacbc0; border-radius:9px;
+  background:#fff; color:#254637; font:inherit; font-size:.82rem; font-weight:650; cursor:pointer;
+}
+#sensor-pin-tools #sensor-move { background:#234c3b; border-color:#234c3b; color:#fff; }
+#sensor-pin-tools #sensor-delete { color:#962d39; border-color:#e9c8ca; }
+#sensor-pin-tools button:hover { filter:brightness(.95); }
+#sensor-pin-tools button:focus-visible { outline:3px solid #7764ae; outline-offset:2px; }
+#sensor-pin-tools[data-moving] { background:#fff3cf; border-color:#dfc17e; color:#513a13; }
+body[data-map-tool="move"] #map .maplibregl-canvas { cursor:crosshair; }
+@media (pointer:coarse) { #sensor-pin-tools button { min-height:44px; } }
+
 #spot-score {
   --spot-ink: #284353;
   --spot-fill: #edf4f9;
